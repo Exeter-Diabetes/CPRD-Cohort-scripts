@@ -40,7 +40,7 @@ biomarkers <- c("weight", "bmi", "fastingglucose", "hdl", "triglyceride", "creat
 
 # Pull out 6 month and 12 month biomarker values
 
-## Loop through full biomarker drug merge tables
+## Loop through slim biomarker drug merge tables (made in 02_mm_baseline_biomarkers from the full merge tables: mm_slim_{biomarker}_drug_merge)
 
 ## Just keep first instance
 
@@ -49,7 +49,7 @@ biomarkers <- c("weight", "bmi", "fastingglucose", "hdl", "triglyceride", "creat
 ### Latest = minimum of timetochange + 91 days, timetoaddrem and 9 months (for 6m response)/15 months (for 12m response)
 
 ## Then use closest date to 6/12 months post drug start date
-### May be multiple values; use minimum
+### May be multiple values; use minimum (rows with missing values are ordered after those with values, but still count for the closest time)
 ### Can get duplicates where person has identical results on the same day/days equidistant from 6/12 months post drug start - choose first row when ordered by drugdatediff
 
 # Then combine with baseline values and find response
@@ -62,43 +62,44 @@ for (i in biomarkers) {
   
   print(i)
   
-  drug_merge_tablename <- paste0("full_", i, "_drug_merge")
+  slim_tablename <- paste0("slim_", i, "_drug_merge")
   post6m_table_name <- paste0("post6m_", i)
-  
-  drug_merge_tablename <- drug_merge_tablename %>% analysis$cached(drug_merge_tablename)
-  
-  data <- drug_merge_tablename %>%
-    
+
+  if (analysis$tableExists(paste0(analysis$name, "_", post6m_table_name))) {
+    assign(post6m_table_name, post6m_table_name %>% analysis$cached(post6m_table_name))
+    next
+  }
+
+  data <- slim_tablename %>% analysis$cached(slim_tablename) %>%
+
     filter(drug_instance==1)  %>%
-    
+
     mutate(minvaliddate6m = sql("date_add(dstartdate, interval 91 day)"),
-           
+
            # pmin gets translated to SQL LEAST which doesn't like missing values
            maxtime6m = pmin(ifelse(is.na(timetoaddrem_class), 274, timetoaddrem_class),
                             ifelse(is.na(timetochange_class), 274, timetochange_class+91), 274, na.rm=TRUE),
-           
+
            lastvaliddate6m=if_else(maxtime6m<91, NA, sql("date_add(dstartdate, interval maxtime6m day)"))) %>%
-    
+
     filter(date>=minvaliddate6m & date<=lastvaliddate6m) %>%
-    
+
+    mutate(absdiff=abs(183-drugdatediff), na_value=is.na(testvalue)) %>%
+
     group_by(patid, dstartdate, drug_substance) %>%
-    
-    mutate(min_timediff=min(abs(183-drugdatediff), na.rm=TRUE)) %>%
-    filter(abs(183-drugdatediff)==min_timediff) %>%
-    
-    mutate(post_biomarker_6m=min(testvalue, na.rm=TRUE)) %>%
-    filter(post_biomarker_6m==testvalue) %>%
-    
-    rename(post_biomarker_6mdate=date,
-           post_biomarker_6mdrugdiff=drugdatediff) %>%
-    
-    dbplyr::window_order(post_biomarker_6mdrugdiff) %>%
+
+    dbplyr::window_order(absdiff, na_value, testvalue, drugdatediff) %>%
     filter(row_number()==1) %>%
-    
+    filter(!is.na(testvalue)) %>%
+
     ungroup() %>%
-    
+
+    rename(post_biomarker_6m=testvalue,
+           post_biomarker_6mdate=date,
+           post_biomarker_6mdrugdiff=drugdatediff) %>%
+
     select(patid, dstartdate, drug_class, drug_substance, post_biomarker_6m, post_biomarker_6mdate, post_biomarker_6mdrugdiff) %>%
-    
+
     analysis$cached(post6m_table_name, indexes=c("patid", "dstartdate", "drug_substance"))
   
   assign(post6m_table_name, data)
@@ -112,43 +113,44 @@ for (i in biomarkers) {
   
   print(i)
   
-  drug_merge_tablename <- paste0("full_", i, "_drug_merge")
+  slim_tablename <- paste0("slim_", i, "_drug_merge")
   post12m_table_name <- paste0("post12m_", i)
-  
-  drug_merge_tablename <- drug_merge_tablename %>% analysis$cached(drug_merge_tablename)
-  
-  data <- drug_merge_tablename %>%
-    
+
+  if (analysis$tableExists(paste0(analysis$name, "_", post12m_table_name))) {
+    assign(post12m_table_name, post12m_table_name %>% analysis$cached(post12m_table_name))
+    next
+  }
+
+  data <- slim_tablename %>% analysis$cached(slim_tablename) %>%
+
     filter(drug_instance==1)  %>%
-    
+
     mutate(minvaliddate12m = sql("date_add(dstartdate, interval 274 day)"),
-           
+
            # pmin gets translated to SQL LEAST which doesn't like missing values
            maxtime12m = pmin(ifelse(is.na(timetoaddrem_class), 457, timetoaddrem_class),
-                             ifelse(is.na(timetochange_class), 457, timetochange_class+91), 457, na.rm=TRUE),
-           
+                            ifelse(is.na(timetochange_class), 457, timetochange_class+91), 457, na.rm=TRUE),
+
            lastvaliddate12m=if_else(maxtime12m<274, NA, sql("date_add(dstartdate, interval maxtime12m day)"))) %>%
-    
+
     filter(date>=minvaliddate12m & date<=lastvaliddate12m) %>%
-    
+
+    mutate(absdiff=abs(365-drugdatediff), na_value=is.na(testvalue)) %>%
+
     group_by(patid, dstartdate, drug_substance) %>%
-    
-    mutate(min_timediff=min(abs(365-drugdatediff), na.rm=TRUE)) %>%
-    filter(abs(365-drugdatediff)==min_timediff) %>%
-    
-    mutate(post_biomarker_12m=min(testvalue, na.rm=TRUE)) %>%
-    filter(post_biomarker_12m==testvalue) %>%
-    
-    rename(post_biomarker_12mdate=date,
-           post_biomarker_12mdrugdiff=drugdatediff) %>%
-    
-    dbplyr::window_order(post_biomarker_12mdrugdiff) %>%
+
+    dbplyr::window_order(absdiff, na_value, testvalue, drugdatediff) %>%
     filter(row_number()==1) %>%
-    
+    filter(!is.na(testvalue)) %>%
+
     ungroup() %>%
-    
+
+    rename(post_biomarker_12m=testvalue,
+           post_biomarker_12mdate=date,
+           post_biomarker_12mdrugdiff=drugdatediff) %>%
+
     select(patid, dstartdate, drug_class, drug_substance, post_biomarker_12m, post_biomarker_12mdate, post_biomarker_12mdrugdiff) %>%
-    
+
     analysis$cached(post12m_table_name, indexes=c("patid", "dstartdate", "drug_substance"))
   
   assign(post12m_table_name, data)
@@ -412,12 +414,15 @@ for (i in biomarkers) {
 
   print(i)
 
-  drug_merge_tablename <- paste0("full_", i, "_drug_merge")
+  slim_tablename <- paste0("slim_", i, "_drug_merge")
   post6m_cens_table_name <- paste0("post6m_cens_", i)
 
-  drug_merge_tablename <- drug_merge_tablename %>% analysis$cached(drug_merge_tablename)
+  if (analysis$tableExists(paste0(analysis$name, "_", post6m_cens_table_name))) {
+    assign(post6m_cens_table_name, post6m_cens_table_name %>% analysis$cached(post6m_cens_table_name))
+    next
+  }
 
-  data <- drug_merge_tablename %>%
+  data <- slim_tablename %>% analysis$cached(slim_tablename) %>%
 
     filter(drug_class=="GLP1" & drug_instance==1)  %>%
 
@@ -435,21 +440,19 @@ for (i in biomarkers) {
 
     filter(date>=minvaliddate6m & date<=lastvaliddate6m) %>%
 
+    mutate(absdiff=abs(183-drugdatediff), na_value=is.na(testvalue)) %>%
+
     group_by(patid, dstartdate, drug_substance) %>%
 
-    mutate(min_timediff=min(abs(183-drugdatediff), na.rm=TRUE)) %>%
-    filter(abs(183-drugdatediff)==min_timediff) %>%
-
-    mutate(post_biomarker_6m=min(testvalue, na.rm=TRUE)) %>%
-    filter(post_biomarker_6m==testvalue) %>%
-
-    rename(post_biomarker_6mdate=date,
-           post_biomarker_6mdrugdiff=drugdatediff) %>%
-
-    dbplyr::window_order(post_biomarker_6mdrugdiff) %>%
+    dbplyr::window_order(absdiff, na_value, testvalue, drugdatediff) %>%
     filter(row_number()==1) %>%
+    filter(!is.na(testvalue)) %>%
 
     ungroup() %>%
+
+    rename(post_biomarker_6m=testvalue,
+           post_biomarker_6mdate=date,
+           post_biomarker_6mdrugdiff=drugdatediff) %>%
 
     select(patid, dstartdate, drug_substance, post_biomarker_6m, post_biomarker_6mdate, post_biomarker_6mdrugdiff) %>%
 
@@ -466,12 +469,15 @@ for (i in biomarkers) {
 
   print(i)
 
-  drug_merge_tablename <- paste0("full_", i, "_drug_merge")
+  slim_tablename <- paste0("slim_", i, "_drug_merge")
   post12m_cens_table_name <- paste0("post12m_cens_", i)
 
-  drug_merge_tablename <- drug_merge_tablename %>% analysis$cached(drug_merge_tablename)
+  if (analysis$tableExists(paste0(analysis$name, "_", post12m_cens_table_name))) {
+    assign(post12m_cens_table_name, post12m_cens_table_name %>% analysis$cached(post12m_cens_table_name))
+    next
+  }
 
-  data <- drug_merge_tablename %>%
+  data <- slim_tablename %>% analysis$cached(slim_tablename) %>%
 
     filter(drug_class=="GLP1" & drug_instance==1)  %>%
 
@@ -481,29 +487,27 @@ for (i in biomarkers) {
 
            # pmin gets translated to SQL LEAST which doesn't like missing values
            maxtime12m = pmin(ifelse(is.na(timetoaddrem_class), 457, timetoaddrem_class),
-                             ifelse(is.na(timetochange_class), 457, timetochange_class+91),
-                             ifelse(is.na(timetonextgroup_cens), 457, timetonextgroup_cens),
-                             ifelse(is.na(timetogroupstop_cens), 457, timetogroupstop_cens+91), 457, na.rm=TRUE),
+                            ifelse(is.na(timetochange_class), 457, timetochange_class+91),
+                            ifelse(is.na(timetonextgroup_cens), 457, timetonextgroup_cens),
+                            ifelse(is.na(timetogroupstop_cens), 457, timetogroupstop_cens+91), 457, na.rm=TRUE),
 
            lastvaliddate12m=if_else(maxtime12m<274, NA, sql("date_add(dstartdate, interval maxtime12m day)"))) %>%
 
     filter(date>=minvaliddate12m & date<=lastvaliddate12m) %>%
 
+    mutate(absdiff=abs(365-drugdatediff), na_value=is.na(testvalue)) %>%
+
     group_by(patid, dstartdate, drug_substance) %>%
 
-    mutate(min_timediff=min(abs(365-drugdatediff), na.rm=TRUE)) %>%
-    filter(abs(365-drugdatediff)==min_timediff) %>%
-
-    mutate(post_biomarker_12m=min(testvalue, na.rm=TRUE)) %>%
-    filter(post_biomarker_12m==testvalue) %>%
-
-    rename(post_biomarker_12mdate=date,
-           post_biomarker_12mdrugdiff=drugdatediff) %>%
-
-    dbplyr::window_order(post_biomarker_12mdrugdiff) %>%
+    dbplyr::window_order(absdiff, na_value, testvalue, drugdatediff) %>%
     filter(row_number()==1) %>%
+    filter(!is.na(testvalue)) %>%
 
     ungroup() %>%
+
+    rename(post_biomarker_12m=testvalue,
+           post_biomarker_12mdate=date,
+           post_biomarker_12mdrugdiff=drugdatediff) %>%
 
     select(patid, dstartdate, drug_substance, post_biomarker_12m, post_biomarker_12mdate, post_biomarker_12mdrugdiff) %>%
 
