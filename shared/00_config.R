@@ -168,12 +168,11 @@ derived_codes <- list(
 )
 
 # OPCS4 match when pulling raw procedure codes (exact: codelist code equals OPCS; prefix: OPCS LIKE code%)
-opcs_match <- c(at_diag = "exact", `3yr` = "exact", prev = "exact", mm = "prefix")
-## Fix, not active: exact matching misses 3-character OPCS4 codes (K40 never equals K401), and ICD10 codes written
-## without the dot (E145) never match the dotted HES / ONS codes (E14.5). Prefix match for every cohort, and compare
-## codes with dots and a trailing X removed on both sides (pull_codes() in 00_functions.R and the joins in 05_death_causes.R)
-# opcs_match <- c(at_diag = "prefix", `3yr` = "prefix", prev = "prefix", mm = "prefix")
-# code_norm <- TRUE   # join on REPLACE(code, '.', '') LIKE CONCAT(REPLACE(TRIM(TRAILING 'X' FROM list_code), '.', ''), '%')
+## Prefix for every cohort: exact matching misses 3-character OPCS4 codes (K40 never equals K401); the archived
+## at_diag / 3yr / prev scripts used exact, MASTERMIND prefix
+opcs_match <- c(at_diag = "prefix", `3yr` = "prefix", prev = "prefix", mm = "prefix")
+## Codes are compared in the data's format (code_variants() in 00_functions.R): ICD10 list codes written without the dot (E145) or with a
+## filler X (F88X) match the dotted HES / ONS codes (E14.5, F88); OPCS4 list codes with a dot (K40.1) match the undotted data
 
 
 ############################################################################################

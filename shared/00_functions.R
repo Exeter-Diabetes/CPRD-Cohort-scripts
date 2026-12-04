@@ -135,14 +135,25 @@ Single codelists (biomarkers, meds, eFI, fixed lists) not on the server:", paste
 
 # Raw pulls and cleaning
 
+# Codelist with a match column: the code in the data's format (ICD10 dotted after the 3rd character, OPCS4 undotted); join with LIKE CONCAT(code_match,'%')
+# ICD10: dots removed, a trailing X (4th character) removed, then the dotted and the undotted form (E145 -> E14.5, E145; F88X -> F88). The list column is kept
+code_variants <- function(lst, type) {
+  if (type == "icd10") {
+    base <- dbplyr::sql(sprintf("CASE WHEN LENGTH(UPPER(TRIM(REPLACE(%1$s,'.',''))))=4 AND RIGHT(UPPER(TRIM(REPLACE(%1$s,'.',''))),1)='X' THEN LEFT(UPPER(TRIM(REPLACE(%1$s,'.',''))),3) ELSE UPPER(TRIM(REPLACE(%1$s,'.',''))) END", type))
+    v1 <- lst %>% mutate(code_match = !!base)
+    v2 <- v1 %>% filter(dbplyr::sql("LENGTH(code_match)>3")) %>% mutate(code_match = dbplyr::sql("CONCAT(LEFT(code_match,3),'.',SUBSTR(code_match,4))"))
+    union(v1, v2)
+  } else lst %>% mutate(code_match = dbplyr::sql(sprintf("UPPER(TRIM(REPLACE(%s,'.','')))", type)))
+}
+
 # Raw code table: source gp / icd10 / opcs4 for a codelist name (hesDiagnosisEpi / hesProceduresEpi joined as the archived scripts)
 pull_codes <- function(cprd, codes, name, source, opcs_match = "exact") {
   if (source == "gp") {
     cprd$tables$observation %>% inner_join(codes[[name]], by = "medcodeid")
   } else if (source == "icd10") {
-    cprd$tables$hesDiagnosisEpi %>% inner_join(codes[[paste0("icd10_", name)]], sql_on = "LHS.ICD LIKE CONCAT(icd10,'%')")
+    cprd$tables$hesDiagnosisEpi %>% inner_join(code_variants(codes[[paste0("icd10_", name)]], "icd10"), sql_on = "LHS.ICD LIKE CONCAT(code_match,'%')") %>% select(-code_match)
   } else if (opcs_match == "prefix") {
-    cprd$tables$hesProceduresEpi %>% inner_join(codes[[paste0("opcs4_", name)]], sql_on = "LHS.OPCS LIKE CONCAT(opcs4,'%')")
+    cprd$tables$hesProceduresEpi %>% inner_join(code_variants(codes[[paste0("opcs4_", name)]], "opcs4"), sql_on = "LHS.OPCS LIKE CONCAT(code_match,'%')") %>% select(-code_match)
   } else {
     cprd$tables$hesProceduresEpi %>% inner_join(codes[[paste0("opcs4_", name)]], by = c("OPCS" = "opcs4"))
   }
