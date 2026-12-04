@@ -1,30 +1,25 @@
 
+# Composite comorbidities relative to index dates (3 years post-diagnosis): retinopathy, neuropathy and nephropathy (non-severe and severe), any microvascular complication, and the UKPDS composite
+# Built from the comorbidities, baseline biomarkers, CKD stages and death tables of this cohort
+
+
 # Setup
-library(tidyverse)
-library(aurum)
-rm(list=ls())
+source("shared/00_config.R")
+source("shared/00_functions.R")
 
-cprd <- CPRDData$new(cprdEnv = "diabetes-jun2024", cprdConf = "~/.aurum.yaml")
+con <- connect()
+cprd <- con$cprd
 
-###############################################################################
+analysis <- an(cprd, "3yr")
 
-# Get index dates for patients
-analysis <- cprd$analysis("all")
-diabetes_cohort <- diabetes_cohort %>% analysis$cached("diabetes_cohort")
-
-index_dates <- diabetes_cohort %>%
-  filter(!is.na(index_date_3yr)) %>%
-  select(patid, index_date = index_date_3yr)
-
+# Get index dates
+diabetes_cohort <- an(cprd, "all")$cached2("diabetes_cohort")
+index_dates <- analysis$cached2("index_dates")
 
 # Load comorbidities
-analysis <- cprd$analysis("3yr")
-comorbidities <- comorbidities %>% analysis$cached("comorbidities")
+comorbidities <- analysis$cached2("comorbidities")
 
 ###############################################################################
-
-
-################################################################################
 
 # Retinopathy
 
@@ -159,9 +154,9 @@ retinopathy_severity <- retinopathy_severity %>%
   )
 
 
-analysis <- cprd$analysis("3yr")
+analysis <- an(cprd, "3yr")
 retinopathy_severity <- retinopathy_severity %>%
-  analysis$cached("retinopathy_severity_relaxed", unique_indexes="patid")
+  analysis$cached2("retinopathy_severity_relaxed", unique_indexes="patid")
 
 
 ###############################################################################
@@ -377,9 +372,9 @@ neuropathy_severity <- neuropathy_severity %>%
 
 
 
-analysis <- cprd$analysis("3yr")
+analysis <- an(cprd, "3yr")
 neuropathy_severity <- neuropathy_severity %>%
-  analysis$cached("neuropathy_severity_relaxed", unique_indexes = "patid")
+  analysis$cached2("neuropathy_severity_relaxed", unique_indexes = "patid")
 
 
 
@@ -388,13 +383,13 @@ neuropathy_severity <- neuropathy_severity %>%
 # Nephropathy
 
 # Kidney failure death primary cause
-analysis <- cprd$analysis("all")
-death_kf_primary <- death_kf_primary %>% analysis$cached("death_kf_primary")
+analysis <- an(cprd, "all")
+death_kf_primary <- analysis$cached2("death_kf_primary")
 
 # egfr40 decline, ACR_confirmed, and CKD stages
-analysis <- cprd$analysis("3yr")
-baseline_biomarkers <- baseline_biomarkers %>% analysis$cached("baseline_biomarkers") 
-ckd_stages <- ckd_stages %>% analysis$cached("ckd_stages")  
+analysis <- an(cprd, "3yr")
+baseline_biomarkers <- analysis$cached2("baseline_biomarkers") 
+ckd_stages <- analysis$cached2("ckd_stages")  
 
 
 # Join ckd stages, ACR and eGFR variables with index dates
@@ -543,11 +538,11 @@ severe_nephropathy <- nephropathy_flags %>%
 
 
 
-analysis <- cprd$analysis("3yr")
+analysis <- an(cprd, "3yr")
 
 nephropathy_severity <- non_severe_nephropathy %>%
   left_join(severe_nephropathy, by = "patid") %>%
-  analysis$cached("nephropathy_severity", unique_indexes="patid")
+  analysis$cached2("nephropathy_severity", unique_indexes="patid")
 
 ###############################################################################
 
@@ -620,7 +615,7 @@ mutate(
 
 
 microvascular_complications <- microvascular_complications %>%
-  analysis$cached("microvascular_complications_relaxed", unique_indexes = "patid")
+  analysis$cached2("microvascular_complications_relaxed", unique_indexes = "patid")
 
 
 
@@ -636,8 +631,8 @@ microvascular_complications <- microvascular_complications %>%
 
 
 
-analysis <- cprd$analysis("all")
-death_causes <- death_causes %>% analysis$cached("death_causes")
+analysis <- an(cprd, "all")
+death_causes <- analysis$cached2("death_causes")
 
 ukpds <- index_dates %>%
   left_join(diabetes_cohort %>% select(patid, death_date), by = "patid") %>%
@@ -777,7 +772,7 @@ ukpds <- index_dates %>%
 
 
 
-analysis <- cprd$analysis("3yr")
+analysis <- an(cprd, "3yr")
 ukpds <- ukpds %>%
-  analysis$cached("ukpds", unique_indexes = "patid")
+  analysis$cached2("ukpds", unique_indexes = "patid")
 
