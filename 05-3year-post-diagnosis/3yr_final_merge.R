@@ -14,9 +14,10 @@ analysis <- an(cprd, "3yr")
 
 ############################################################################################
 
-# Today's date for table name
+# Date for table names: fill in the run date, keep the same date when restarting a run
 
-today <- format(Sys.Date(), "%Y%m%d")
+today <- "YYYYMMDD"
+#today <- format(Sys.Date(), "%Y%m%d")
 
 
 ############################################################################################
