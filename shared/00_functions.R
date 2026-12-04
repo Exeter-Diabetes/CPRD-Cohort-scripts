@@ -13,8 +13,8 @@ library(rlang)
 
 # Names, connection, loops
 
-# Analysis for an analysis prefix: stage prefix added unless raw = TRUE (raw tables keep their name)
-an <- function(cprd, prefix, raw = FALSE) cprd$analysis(if (raw) prefix else paste0(stage, prefix))
+# Analysis for an analysis prefix: stage prefix added unless raw = TRUE (raw tables keep their name; with fresh_raw they get the stage prefix too)
+an <- function(cprd, prefix, raw = FALSE) cprd$analysis(if (raw && !fresh_raw) prefix else paste0(stage, prefix))
 
 # Short name used in table names
 short_of <- function(x) ifelse(x %in% names(short_map), short_map[x], x)

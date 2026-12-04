@@ -1,6 +1,6 @@
 
 # Cleans non-diabetes medication scripts (GP prescriptions): one long table per medication for all patients (no index dates)
-# Raw prescription tables (patid, date) are adopted in 01_raw_pulls.R
+# Raw prescription tables (patid, date) come from 01_raw_pulls.R
 # Remove scripts before DOB or after lcd/deregistration
 
 source("shared/00_config.R")
@@ -12,7 +12,7 @@ cprd <- con$cprd
 
 ############################################################################################
 
-# Raw table handle: the re-pulled table under the stage prefix if there is one (flagged in 01_raw_pulls.R), else the adopted raw table
+# Raw table handle: the re-pulled table under the stage prefix if there is one (flagged in 01_raw_pulls.R), else the raw table (stage prefix too with fresh_raw)
 
 raw_handle <- function(cprd, name) {
   a <- an(cprd, "all_patid")

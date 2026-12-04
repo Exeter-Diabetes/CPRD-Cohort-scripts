@@ -1,7 +1,7 @@
 
 # Diabetes cohort: QOF diabetes code with a valid date, minus excluded practices, gender 3, diabetes insipidus and gestational diabetes
 # Diagnosis dates, diabetes type, usual GP; clean HbA1c / OHA / insulin tables (stored version); final all_diabetes_cohort
-# Raw tables (raw_*) are adopted in 01_raw_pulls.R; ethnicity comes from 02_ethnicity.R
+# Raw tables (raw_*) come from 01_raw_pulls.R; ethnicity comes from 02_ethnicity.R
 # Uses validDateLookup (min_dob, gp_end_date)
 
 # Identifies those in mixed T1/T2/'Other' (those with codes for other types of diabetes) diabetes cohort as per https://github.com/Exeter-Diabetes/CPRD-Codelists#diabetes-algorithms
@@ -306,6 +306,7 @@ type2_code_count <- raw_diabetes_medcodes %>%
 ### Age of diagnosis
 #### First need to estimate DOB: earliest of any medcode in Observation table (besides those before mob/yob), or use the 15/mob/yob if mob where provided, or 30/06/yob if only yob provided
 #### Stored diabetes_cohort_earliest_medcode is adopted (old name, no stage prefix): scans the whole observation table and does not change
+#### With fresh_raw it is built under the stage prefix
 
 dob <- cprd$tables$observation %>%
   inner_join(cprd$tables$validDateLookup, by="patid") %>%
@@ -313,7 +314,7 @@ dob <- cprd$tables$observation %>%
   group_by(patid) %>%
   summarise(earliest_medcode=min(obsdate, na.rm=TRUE)) %>%
   ungroup() %>%
-  an(cprd, "diabetes_cohort", raw = TRUE)$cached2("earliest_medcode", unique_indexes="patid", adopt = TRUE)
+  an(cprd, "diabetes_cohort", raw = TRUE)$cached2("earliest_medcode", unique_indexes="patid", adopt = !fresh_raw)
 
 dob %>% count() #2727999 - everyone in download
 

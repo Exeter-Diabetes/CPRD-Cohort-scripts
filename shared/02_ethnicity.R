@@ -1,6 +1,6 @@
 
 # Ethnicity from GP and HES codes (algorithm: https://github.com/Exeter-Diabetes/CPRD-Codelists/blob/main/readme.md#ethnicity)
-# Tables: c_all_patid_gp_{5cat,16cat,qrisk2}_ethnicity, _hes_ethnicity, _ethnicity (raw_gp_ethnicity is adopted in 01_raw_pulls.R)
+# Tables: c_all_patid_gp_{5cat,16cat,qrisk2}_ethnicity, _hes_ethnicity, _ethnicity (raw_gp_ethnicity comes from 01_raw_pulls.R)
 
 # HES ethnicity coding:
 ## 1	White

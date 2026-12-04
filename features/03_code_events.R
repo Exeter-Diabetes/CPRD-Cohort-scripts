@@ -1,7 +1,7 @@
 
 # Cleans and combines code occurrences (medcodes, ICD10 codes, OPCS4 codes) for comorbidities, and medcodes for the eFI deficits
 # One long table per item for all patients (no index dates): c_all_patid_clean_{item}_codes (patid, date, source, code) and c_all_patid_clean_{deficit}_medcodes (patid, date, code)
-# Raw code tables are adopted in 01_raw_pulls.R; sources used per item come from the codelists on the server (sources_of()), not from which raw tables exist
+# Raw code tables come from 01_raw_pulls.R; sources used per item come from the codelists on the server (sources_of()), not from which raw tables exist
 
 # Clean:
 ## Remove medcodes before DOB or after lcd/deregistration
@@ -16,7 +16,7 @@ cprd <- con$cprd
 
 ############################################################################################
 
-# Raw table handle: the re-pulled table under the stage prefix if there is one (flagged in 01_raw_pulls.R), else the adopted raw table
+# Raw table handle: the re-pulled table under the stage prefix if there is one (flagged in 01_raw_pulls.R), else the raw table (stage prefix too with fresh_raw)
 
 raw_handle <- function(cprd, name) {
   a <- an(cprd, "all_patid")

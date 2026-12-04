@@ -1,6 +1,6 @@
 
 # Cleans all biomarker readings: one long table per biomarker for all patients (no index dates; cohort scripts join their own index dates)
-# Raw biomarker tables are adopted in 01_raw_pulls.R; clean HbA1c and eGFR tables are made in 03_diabetes_cohort.R and 04_ckd_stages.R
+# Raw biomarker tables come from 01_raw_pulls.R; clean HbA1c and eGFR tables are made in 03_diabetes_cohort.R and 04_ckd_stages.R
 # Also makes ACR from separate urine albumin and creatinine, all ACR readings combined, and the confirmed high ACR tables used by the cohort scripts
 
 # Clean biomarkers:
@@ -19,7 +19,7 @@ cprd <- con$cprd
 
 ############################################################################################
 
-# Raw table handle: the re-pulled table under the stage prefix if there is one (flagged in 01_raw_pulls.R), else the adopted raw table
+# Raw table handle: the re-pulled table under the stage prefix if there is one (flagged in 01_raw_pulls.R), else the raw table (stage prefix too with fresh_raw)
 
 raw_handle <- function(cprd, name) {
   a <- an(cprd, "all_patid")

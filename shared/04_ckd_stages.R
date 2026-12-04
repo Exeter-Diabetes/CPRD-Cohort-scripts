@@ -8,7 +8,7 @@
 ## Find start date for each CKD stage
 ## Reshape wide to give 1 row per patid with start dates of each CKD stage
 
-# Raw creatinine and CKD5 code tables are adopted in 01_raw_pulls.R; dob from 03_diabetes_cohort.R
+# Raw creatinine and CKD5 code tables come from 01_raw_pulls.R; dob from 03_diabetes_cohort.R
 
 source("shared/00_config.R")
 source("shared/00_functions.R")
@@ -25,7 +25,7 @@ analysis <- an(cprd, "all_patid")
 
 # Get clean creatinine readings and convert to eGFR
 
-## Raw creatinine readings (adopted in 01_raw_pulls.R)
+## Raw creatinine readings (from 01_raw_pulls.R)
 raw_creatinine_blood_medcodes <- an(cprd, "all_patid", raw = TRUE)$cached2("raw_creatinine_blood_medcodes")
 
 ## Clean creatinine readings
@@ -156,7 +156,7 @@ ckd_stages_from_algorithm %>% count()
 
 ## Get raw CKD5 codes and clean
 
-### Medcodes, ICD10, OPCS4 (adopted in 01_raw_pulls.R)
+### Medcodes, ICD10, OPCS4 (from 01_raw_pulls.R)
 an_raw <- an(cprd, "all_patid", raw = TRUE)
 raw_ckd5_code_medcodes <- an_raw$cached2("raw_ckd5_code_medcodes")
 raw_ckd5_code_icd10 <- an_raw$cached2("raw_ckd5_code_icd10")

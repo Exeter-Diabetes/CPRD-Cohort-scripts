@@ -1,6 +1,6 @@
 
 # Cleans smoking and alcohol code occurrences in GP records: one long table each for all patients (no index dates)
-# Raw tables are adopted in 01_raw_pulls.R
+# Raw tables come from 01_raw_pulls.R
 
 # Smoking: keep testvalue, numunitid and medcodeid - need for QRISK2
 # Remove duplicates for patid, date, 2 x categories and testvalue
@@ -16,7 +16,7 @@ analysis <- an(cprd, "all_patid")
 
 ############################################################################################
 
-# Raw table handle: the re-pulled table under the stage prefix if there is one (flagged in 01_raw_pulls.R), else the adopted raw table
+# Raw table handle: the re-pulled table under the stage prefix if there is one (flagged in 01_raw_pulls.R), else the raw table (stage prefix too with fresh_raw)
 
 raw_handle <- function(cprd, name) {
   a <- an(cprd, "all_patid")

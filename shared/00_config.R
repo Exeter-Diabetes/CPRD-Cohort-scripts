@@ -9,7 +9,8 @@
 
 stage <- "c_"                 # prefix of every table built in the rewrite (c_<current name>)
 use_archived_lists <- TRUE    # TRUE: each cohort uses the item lists copied from the archived scripts (parity); FALSE: every cohort uses master
-n_workers <- 1                # parallel loops; 1 = sequential
+n_workers <- 4                # parallel loops; 1 = sequential
+fresh_raw <- FALSE            # TRUE: new download / clean run: raw tables are built under the stage prefix from the source tables; nothing stored is opened or adopted
 
 cprd_env <- "diabetes-jun2024"
 cprd_conf <- "~/.aurum.yaml"

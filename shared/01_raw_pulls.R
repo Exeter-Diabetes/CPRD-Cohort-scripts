@@ -1,6 +1,7 @@
 
 # Raw pulls: every all_patid_raw_* table the shared layer and the features read
 # An existing table is opened (it has a build record) or adopted once (it has none); a missing table is built
+# fresh_raw (00_config.R): every raw table is built under the stage prefix from the source tables; no stored table is opened or adopted
 # Code sources per item come from the codelists on the server (sources_of()), never from which raw tables happen to exist
 # A table is flagged when it holds codes that are not on the current codelist, or when codes were added to the list and
 # the source table has rows for them. Flagged tables are re-pulled under the stage prefix: with stage "c_" as
@@ -23,13 +24,14 @@ chk <- check_names()
 an_raw <- an(cprd, "all_patid", raw = TRUE)
 schema_db <- an_raw$.analysisDb
 dbc <- an_raw$.con
+raw_pre <- paste0(an_raw$name, "_")
 
-tabs <- DBI::dbGetQuery(dbc, sprintf("SELECT TABLE_NAME AS tname, ENGINE AS eng FROM information_schema.TABLES WHERE TABLE_SCHEMA = '%s' AND TABLE_NAME LIKE 'all_patid%%'", schema_db))
-stats <- DBI::dbGetQuery(dbc, sprintf("SELECT TABLE_NAME AS tname, INDEX_NAME AS iname, SEQ_IN_INDEX AS seq, COLUMN_NAME AS cname FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = '%s' AND TABLE_NAME LIKE 'all_patid%%'", schema_db))
+tabs <- DBI::dbGetQuery(dbc, sprintf("SELECT TABLE_NAME AS tname, ENGINE AS eng FROM information_schema.TABLES WHERE TABLE_SCHEMA = '%s' AND TABLE_NAME LIKE '%s%%'", schema_db, raw_pre))
+stats <- DBI::dbGetQuery(dbc, sprintf("SELECT TABLE_NAME AS tname, INDEX_NAME AS iname, SEQ_IN_INDEX AS seq, COLUMN_NAME AS cname FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = '%s' AND TABLE_NAME LIKE '%s%%'", schema_db, raw_pre))
 existing <- tabs$tname
-engine_of <- function(name) { e <- tabs$eng[tabs$tname == paste0("all_patid_", name)]; if (length(e) == 1 && !is.na(e)) e else "MyISAM" }
+engine_of <- function(name) { e <- tabs$eng[tabs$tname == paste0(raw_pre, name)]; if (length(e) == 1 && !is.na(e)) e else "MyISAM" }
 actual_indexes <- function(name) {
-  st <- stats[stats$tname == paste0("all_patid_", name), ]
+  st <- stats[stats$tname == paste0(raw_pre, name), ]
   if (!nrow(st)) return(list())
   st <- st[order(st$iname, st$seq), ]
   unname(lapply(split(st$cname, st$iname), as.character))
@@ -162,10 +164,11 @@ do_raw <- function(s, ctx) {
                     flagged = FALSE, stringsAsFactors = FALSE)
   bare <- s$name
   raw <- NULL
-  if (paste0("all_patid_", bare) %in% existing) {
+  if (paste0(raw_pre, bare) %in% existing) {
     raw <- tryCatch(an_r$cached2(bare), error = function(e) NULL)
     out$status <- "opened"
-    if (is.null(raw)) {
+    if (is.null(raw) && fresh_raw) out$status <- "open-failed (fresh_raw: not adopted)"
+    if (is.null(raw) && !fresh_raw) {
       act <- actual_indexes(bare)
       spec_idx <- as.list(s$indexes)
       out$index_differs <- length(act) > 0 && !identical(idx_key(act), idx_key(spec_idx))
@@ -225,8 +228,8 @@ rownames(report) <- NULL
 
 # Re-pull flagged tables under the stage prefix
 repull <- function(s, ctx) {
-  # stage "": the re-pull replaces the raw table itself, so force the rebuild
-  an(ctx$cprd, "all_patid")$cached2(s$make(ctx), s$name, indexes = as.list(s$indexes), engine = "MyISAM", recompute = !nzchar(stage))
+  # stage "" or fresh_raw: the re-pull replaces the raw table itself, so force the rebuild
+  an(ctx$cprd, "all_patid")$cached2(s$make(ctx), s$name, indexes = as.list(s$indexes), engine = "MyISAM", recompute = !nzchar(stage) || fresh_raw)
   invisible(s$name)
 }
 all_specs <- c(specs, derived_specs)
@@ -249,7 +252,7 @@ cat("\nItems used by cohorts with different OPCS4 rules (one table name only):",
 # Existing comorbidity raw tables whose source is no longer in sources_of() for the item (listed only; kept, other analyses may read them)
 stale <- do.call(rbind, lapply(setdiff(names(comorb_src), names(derived_codes)), function(i) {
   sh <- short_of(i)
-  have <- c(gp = paste0("all_patid_raw_", sh, "_medcodes"), icd10 = paste0("all_patid_raw_", sh, "_icd10"), opcs4 = paste0("all_patid_raw_", sh, "_opcs4"))
+  have <- c(gp = paste0(raw_pre, "raw_", sh, "_medcodes"), icd10 = paste0(raw_pre, "raw_", sh, "_icd10"), opcs4 = paste0(raw_pre, "raw_", sh, "_opcs4"))
   s <- setdiff(names(have)[have %in% existing], sources_of(i, codes))
   if (length(s)) data.frame(item = i, source = s, table = unname(have[s]), stringsAsFactors = FALSE)
 }))
