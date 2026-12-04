@@ -5,16 +5,16 @@
 ############################################################################################
 
 # Setup
-library(tidyverse)
-library(aurum)
+source("shared/00_config.R")
+source("shared/00_functions.R")
 library(EHRBiomarkr)
-rm(list=ls())
 
-cprd = CPRDData$new(cprdEnv = "diabetes-2020",cprdConf = "~/.aurum.yaml")
+con <- connect()
+cprd <- con$cprd
 
-analysis = cprd$analysis("prev")
+analysis <- an(cprd, "prev")
 
-index_date <- as.Date("2020-02-01")
+index_dates <- analysis$cached2("index_dates")
 
 
 ############################################################################################
@@ -22,26 +22,24 @@ index_date <- as.Date("2020-02-01")
 # Get handles to pre-existing data tables
 
 ## Cohort and patient characteristics including Townsend scores
-analysis = cprd$analysis("all")
-diabetes_cohort <- diabetes_cohort %>% analysis$cached("diabetes_cohort")
-townsend_score <- townsend_score %>% analysis$cached("patid_townsend_score")
+diabetes_cohort <- an(cprd, "all")$cached2("diabetes_cohort")
+townsend_score <- an(cprd, "all_patid")$cached2("townsend_score")
 
 ## Baseline biomarkers plus CKD stage
-analysis = cprd$analysis("prev")
-baseline_biomarkers <- baseline_biomarkers %>% analysis$cached("baseline_biomarkers")
-ckd_stages <- ckd_stages %>% analysis$cached("ckd_stages")
+baseline_biomarkers <- analysis$cached2("baseline_biomarkers")
+ckd_stages <- analysis$cached2("ckd_stages")
 
 ## Comorbidities
-comorbidities <- comorbidities %>% analysis$cached("comorbidities")
+comorbidities <- analysis$cached2("comorbidities")
 
 ## Smoking status
-smoking <- smoking %>% analysis$cached("smoking")
+smoking <- analysis$cached2("smoking")
 
 ## Alcohol status
-alcohol <- alcohol %>% analysis$cached("alcohol")
+alcohol <- analysis$cached2("alcohol")
 
 ## Medications
-medications <- medications %>% analysis$cached("medications")
+medications <- analysis$cached2("medications")
 
 
 ############################################################################################
@@ -50,17 +48,16 @@ medications <- medications %>% analysis$cached("medications")
 ## Prevalent cohort: registered on 01/02/2020 and with diagnosis at/before then and with linked HES records (and n_patid_hes<=20).
 
 cohort_ids <- diabetes_cohort %>%
-  filter(dm_diag_date_all<=index_date & regstartdate<=index_date & gp_record_end>=index_date & (is.na(death_date) | death_date>=index_date) & with_hes==1) %>%
+  inner_join(index_dates, by="patid") %>%
+  filter(dm_diag_date_all<=index_date & regstartdate<=index_date & gp_end_date>=index_date & (is.na(death_date) | death_date>=index_date) & with_hes==1) %>%
   select(patid) %>%
-  analysis$cached("cohort_ids", unique_indexes="patid")
-
-cohort_ids %>% count()
-#613,318
+  analysis$cached2("cohort_ids", unique_indexes="patid")
 
 ## If same diabetes codelists had been used for extract and for finding diagnosis dates, then everyone would be diagnosed before 01/02/2020 as extract specifications were that they had to have a diabetes-related medcode with at least one year of data (up to October 2020) afterwards. However, diabetes codelist used for diagnosis dates is narrower and so some people have diagnosis dates after 01/02/2020.
 
 
 final_merge <- cohort_ids %>%
+  left_join(index_dates, by="patid") %>%
   left_join(diabetes_cohort, by="patid") %>%
   left_join((townsend_score %>% select(patid, tds_2011)), by="patid") %>%
   left_join(baseline_biomarkers, by="patid") %>%
@@ -71,9 +68,9 @@ final_merge <- cohort_ids %>%
   left_join(medications, by="patid") %>%
   mutate(index_date_age=datediff(index_date, dob)/365.25,
          index_date_dm_dur_all=datediff(index_date, dm_diag_date_all)/365.25) %>%
-  relocate(c(index_date_age, index_date_dm_dur_all), .before=gender) %>%
-  relocate(tds_2011, .after=imd2015_10) %>%
-  analysis$cached("final_merge_interim_1", unique_indexes="patid")
+  relocate(c(index_date, index_date_age, index_date_dm_dur_all), .before=gender) %>%
+  relocate(tds_2011, .after=imd_decile) %>%
+  analysis$cached2("final_merge_interim_1", unique_indexes="patid")
 
 
 ############################################################################################
@@ -115,7 +112,7 @@ qscore_vars <- final_merge %>%
   
   select(patid, sex, index_date_age, ethnicity_qrisk2, qrisk2_smoking_cat, dm_duration_cat, bp_meds, type1, type2, cvd, ckd45, pre_index_date_fh_premature_cvd, pre_index_date_af, pre_index_date_rheumatoidarthritis, prehba1c2yrs, precholhdl, presbp, prebmi, tds_2011, surv_5yr, surv_10yr) %>%
   
-  analysis$cached("final_merge_interim_q1", unique_indexes="patid")
+  analysis$cached2("final_merge_interim_q1", unique_indexes="patid")
 
 
 
@@ -143,7 +140,7 @@ qscores <- qscore_vars %>%
   
   rename(qdiabeteshf_5yr_score=qdiabeteshf_score) %>%
   
-  analysis$cached("final_merge_interim_q2", unique_indexes="patid")
+  analysis$cached2("final_merge_interim_q2", unique_indexes="patid")
 
 
 
@@ -157,7 +154,7 @@ qscores <- qscores %>%
   
   select(-qrisk2_lin_predictor) %>%
   
-  analysis$cached("final_merge_interim_q3", unique_indexes="patid")
+  analysis$cached2("final_merge_interim_q3", unique_indexes="patid")
 
 
 
@@ -184,14 +181,14 @@ qscores <- qscores %>%
   
   select(patid, qdiabeteshf_5yr_score, qdiabeteshf_lin_predictor, qrisk2_5yr_score, qrisk2_10yr_score, qrisk2_lin_predictor) %>%
   
-  analysis$cached("final_merge_interim_q4", unique_indexes="patid")
+  analysis$cached2("final_merge_interim_q4", unique_indexes="patid")
 
 
 ## Join with main dataset
 
 final_merge <- final_merge %>%
   left_join(qscores, by="patid") %>%
-  analysis$cached("final_merge_interim_2", unique_indexes="patid")
+  analysis$cached2("final_merge_interim_2", unique_indexes="patid")
 
 
 ############################################################################################
@@ -243,7 +240,7 @@ ckdpc_score_vars <- final_merge %>%
   
   select(patid, index_date_age, sex, black_ethnicity, preegfr, cvd, prehba1c2yrs, INS, oha, ever_smoker, hypertension, prebmi, uacr, presbp, bp_meds, pre_index_date_heartfailure, chd, pre_index_date_af, current_smoker, ex_smoker, preckdstage) %>%
   
-  analysis$cached("final_merge_interim_ckd1", unique_indexes="patid")
+  analysis$cached2("final_merge_interim_ckd1", unique_indexes="patid")
 
 
 
@@ -273,7 +270,7 @@ ckdpc_scores <- ckdpc_score_vars %>%
   
   rename(ckdpc_egfr60_total_score_complete_acr=ckdpc_egfr60_total_score, ckdpc_egfr60_total_lin_predictor_complete_acr=ckdpc_egfr60_total_lin_predictor, ckdpc_egfr60_confirmed_score_complete_acr=ckdpc_egfr60_confirmed_score, ckdpc_egfr60_confirmed_lin_predictor_complete_acr=ckdpc_egfr60_confirmed_lin_predictor) %>%
   
-  analysis$cached("final_merge_interim_ckd2", unique_indexes="patid")
+  analysis$cached2("final_merge_interim_ckd2", unique_indexes="patid")
 
 
 
@@ -283,7 +280,7 @@ ckdpc_scores <- ckdpc_scores %>%
   
   calculate_ckdpc_egfr60_risk(age=index_date_age, sex=sex2, black_eth=black_ethnicity, egfr=preegfr, cvd=cvd, hba1c=prehba1c2yrs, insulin=INS, oha=oha, ever_smoker=ever_smoker, hypertension=hypertension, bmi=prebmi, acr=uacr, remote=TRUE) %>%
   
-  analysis$cached("final_merge_interim_ckd3", unique_indexes="patid")
+  analysis$cached2("final_merge_interim_ckd3", unique_indexes="patid")
 
 
 
@@ -307,7 +304,7 @@ ckdpc_scores <- ckdpc_scores %>%
   
   select(patid, ckdpc_egfr60_total_score_complete_acr, ckdpc_egfr60_total_lin_predictor_complete_acr, ckdpc_egfr60_confirmed_score_complete_acr, ckdpc_egfr60_confirmed_lin_predictor_complete_acr, ckdpc_egfr60_total_score, ckdpc_egfr60_total_lin_predictor, ckdpc_egfr60_confirmed_score, ckdpc_egfr60_confirmed_lin_predictor, ckdpc_40egfr_score, ckdpc_40egfr_lin_predictor) %>%
   
-  analysis$cached("final_merge_interim_ckd4", unique_indexes="patid")
+  analysis$cached2("final_merge_interim_ckd4", unique_indexes="patid")
 
 
 
@@ -315,21 +312,4 @@ ckdpc_scores <- ckdpc_scores %>%
 
 final_merge <- final_merge %>%
   left_join(ckdpc_scores, by="patid") %>%
-  analysis$cached("final_merge", unique_indexes="patid")
-
-
-############################################################################################
-
-# Export to R data object
-## Convert integer64 datatypes to double
-
-prev_cohort <- collect(final_merge %>% mutate(patid=as.character(patid)))
-
-is.integer64 <- function(x){
-  class(x)=="integer64"
-}
-
-prev_cohort <- prev_cohort %>%
-  mutate_if(is.integer64, as.integer)
-
-save(prev_cohort, file="20240701_prev_2020_cohort.Rda")
+  analysis$cached2("final_merge", unique_indexes="patid")
