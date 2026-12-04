@@ -5,13 +5,13 @@
 ############################################################################################
 
 # Setup
-library(tidyverse)
-library(aurum)
-rm(list=ls())
+source("shared/00_config.R")
+source("shared/00_functions.R")
 
-cprd = CPRDData$new(cprdEnv = "diabetes-jun2024",cprdConf = "~/.aurum.yaml")
+con <- connect()
+cprd <- con$cprd
 
-analysis = cprd$analysis("mm")
+analysis <- an(cprd, "mm")
 
 
 ############################################################################################
@@ -19,9 +19,9 @@ analysis = cprd$analysis("mm")
 # Bring together drug start/stop dates (from drug_start_stop), nextremdrug (from combo_start_stop) and time to last prescription (timetolastpx) from all_scripts table
 ## Too slow if join all_scripts on both date and patid - join with patid only and then remove rows where dstartdate!=date
 
-drug_class_start_stop <- drug_class_start_stop %>% analysis$cached("drug_class_start_stop")
-combo_class_start_stop <- combo_class_start_stop %>% analysis$cached("combo_class_start_stop")
-all_scripts <- all_scripts %>% analysis$cached("all_scripts")
+drug_class_start_stop <- analysis$cached2("drug_class_start_stop")
+combo_class_start_stop <- analysis$cached2("combo_class_start_stop")
+all_scripts <- analysis$cached2("all_scripts")
 
 
 # Create time on drug variable
@@ -33,12 +33,18 @@ discontinuation <- drug_class_start_stop %>%
   select(patid, dstartdate_class, drugline_all, dstopdate_class, drug_class, drug_instance, timeondrug) %>%
   inner_join((combo_class_start_stop %>% select(patid, dcstartdate, nextremdrug)), by=c("patid", c("dstartdate_class"="dcstartdate"))) %>%
   inner_join((all_scripts %>% select(patid, date, timetolastpx)), by="patid") %>%
-  analysis$cached("discontinuation_interim_1", indexes=c("dstartdate_class", "date"))
+  analysis$cached2("discontinuation_interim_1", indexes=c("dstartdate_class", "date"))
+
+#analysis$cached2("discontinuation_interim_1") %>% count()
+#698,102,244
 
 discontinuation <- discontinuation %>%
   filter(dstartdate_class==date) %>%
   select(-date) %>%
-  analysis$cached("discontinuation_interim_2", indexes=c("patid", "dstartdate_class", "drug_class", "timeondrug", "nextremdrug", "timetolastpx"))
+  analysis$cached2("discontinuation_interim_2", indexes=c("patid", "dstartdate_class", "drug_class", "timeondrug", "nextremdrug", "timetolastpx"))
+
+#analysis$cached2("discontinuation_interim_2") %>% count()
+#5,990,512
 
 
 ############################################################################################
@@ -77,8 +83,10 @@ discontinuation <- discontinuation %>%
          stopdrug_12m_6mFU=ifelse(ttc12m==0, 0L,
                                   ifelse(ttc12m==1 & (timetolastpx-timeondrug)>183, 1L, NA))) %>%
   
-  analysis$cached("discontinuation_interim_3", indexes=c("patid", "dstartdate_class", "drug_class"))
+  analysis$cached2("discontinuation_interim_3", indexes=c("patid", "dstartdate_class", "drug_class"))
 
+#analysis$cached2("discontinuation_interim_3") %>% count()
+#5,990,512
 
 
 ############################################################################################
@@ -87,7 +95,6 @@ discontinuation <- discontinuation %>%
 # For other drugs besides MFN: 1 if ever discontinued MFN, 0 if never discontinued MFN, NA if all discontinuation on MFN missing / never took MFN
 # For MFN: NA for all
 # Only include MFN periods with dstopdate prior to current dstartdate
-
 
 
 discontinuation <- discontinuation %>%
@@ -117,8 +124,7 @@ discontinuation <- discontinuation %>%
   
   select(-c(stopdrug_3m_3mFU_MFN, stopdrug_3m_6mFU_MFN, stopdrug_6m_3mFU_MFN, stopdrug_6m_6mFU_MFN, stopdrug_12m_3mFU_MFN, stopdrug_12m_6mFU_MFN, mfn_date)) %>%
   
-  analysis$cached("discontinuation", indexes=c("patid", "dstartdate_class", "drug_class"))
+  analysis$cached2("discontinuation", indexes=c("patid", "dstartdate_class", "drug_class"))
 
-
-
-
+#analysis$cached2("discontinuation") %>% count()
+#5,990,512

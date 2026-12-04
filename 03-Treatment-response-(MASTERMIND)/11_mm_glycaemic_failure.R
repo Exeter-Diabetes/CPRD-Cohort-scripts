@@ -12,29 +12,29 @@
 ############################################################################################
 
 # Setup
-library(tidyverse)
-library(aurum)
-rm(list=ls())
+source("shared/00_config.R")
+source("shared/00_functions.R")
 
-cprd = CPRDData$new(cprdEnv = "diabetes-jun2024",cprdConf = "~/.aurum.yaml")
+con <- connect()
+cprd <- con$cprd
 
-analysis = cprd$analysis("mm")
+analysis <- an(cprd, "mm")
 
 
 ############################################################################################
 
-# Use cached baseline HbA1c and drug merge table (all drug periods merged with all clean HbA1c measurements) from baseline biomarkers script (02_mm_baseline_biomarkers)
+# Use baseline HbA1c (02_mm_baseline_biomarkers.R) and clean HbA1c measurements
 
-baseline_biomarkers <- baseline_biomarkers %>% analysis$cached("baseline_biomarkers")
+baseline_biomarkers <- analysis$cached2("baseline_biomarkers")
 
-full_hba1c_drug_merge <- full_hba1c_drug_merge %>% analysis$cached("full_hba1c_drug_merge")
+clean_hba1c_medcodes <- an(cprd, "all_patid")$cached2("clean_hba1c_medcodes")
 
 
-# And drug class periods with required variables from drug sorting script (01_mm_drug_sorting_and_combos)
+# And drug class periods with required variables from shared/07_drug_periods.R, 01_mm_combos.R
 
-drug_class_start_stop <- drug_class_start_stop %>% analysis$cached("drug_class_start_stop")
+drug_class_start_stop <- analysis$cached2("drug_class_start_stop")
 
-combo_class_start_stop <- combo_class_start_stop %>% analysis$cached("combo_class_start_stop")
+combo_class_start_stop <- analysis$cached2("combo_class_start_stop")
 
 drug_periods <- drug_class_start_stop %>%
 left_join((combo_class_start_stop %>% select(patid, dcstartdate, nextdrugchange, nextdcdate, dcstartdate, timetochange_class, timetoaddrem_class)), by=c("patid","dstartdate_class"="dcstartdate")) %>%
@@ -56,10 +56,22 @@ glycaemic_failure_thresholds <- drug_periods %>%
          threshold_8.5=70,
          threshold_baseline=prehba1c,
          threshold_baseline_0.5=prehba1c-5.5) %>%
-  analysis$cached("glycaemic_failure_thresholds", indexes=c("patid", "dstartdate", "drug_class"))
+  analysis$cached2("glycaemic_failure_thresholds", indexes=c("patid", "dstartdate", "drug_class"))
+
+#analysis$cached2("glycaemic_failure_thresholds") %>% count()
+#5,990,512
+
+# HbA1cs of these drug periods up to when diabetes drugs changed (both uses below keep only these), one row per period, value and date
+
+full_hba1c_drug_merge <- glycaemic_failure_thresholds %>%
+  distinct(patid, dstartdate, drug_class, nextdcdate) %>%
+  inner_join(clean_hba1c_medcodes, by="patid") %>%
+  filter(date<=nextdcdate) %>%
+  distinct(patid, dstartdate, drug_class, testvalue, date) %>%
+  mutate(drugdatediff=datediff(date, dstartdate)) %>%
+  analysis$cached2("glycaemic_failure_hba1c_merge", indexes=c("patid", "dstartdate", "drug_class"))
 
 # Baseline biomarkers has duplicates for patid-dstartdate-drug_class for multiple substances - but prehba1c and prehba1cdate will be the same
-# Same for full_hba1c_drug_merge below
 
 
 # Join with HbA1cs during 'failure period' - more than 90 days after drugstart and no later than when diabetes drugs changed (doesn't take into account gaps)
@@ -70,7 +82,7 @@ glycaemic_failure_hba1cs <- glycaemic_failure_thresholds %>%
   group_by(patid, dstartdate, drug_class) %>%
   mutate(latest_fail_hba1c=max(date, na.rm=TRUE)) %>%
   ungroup() %>%
-  analysis$cached("glycaemic_failure_hba1cs", indexes=c("patid", "dstartdate", "drug_class"))
+  analysis$cached2("glycaemic_failure_hba1cs", indexes=c("patid", "dstartdate", "drug_class"))
   
 
 # Make variables for each threshold:
@@ -115,7 +127,10 @@ glycaemic_failure <- glycaemic_failure %>%
   ungroup() %>%
   dbplyr::window_order(patid, dstartdate, drug_class) %>%
   select(-c(testvalue, date, latest_fail_hba1c)) %>%
-  analysis$cached("glycaemic_failure_interim", indexes=c("patid", "dstartdate", "drug_class"))
+  analysis$cached2("glycaemic_failure_interim", indexes=c("patid", "dstartdate", "drug_class"))
+
+#analysis$cached2("glycaemic_failure_interim") %>% count()
+#3,765,720
   
 
 ############################################################################################
@@ -129,11 +144,11 @@ glycaemic_failure_threshold_hba1cs <- glycaemic_failure %>%
                distinct(patid, dstartdate, drug_class, testvalue, date)), by=c("patid", "dstartdate", "drug_class")) %>%
   filter(date<=nextdcdate & date>=prehba1cdate) %>%
   select(patid, dstartdate, drug_class, testvalue, date) %>%
-  analysis$cached("glycaemic_failure_threshold_hba1cs_interim", indexes=c("patid", "dstartdate", "drug_class"))
+  analysis$cached2("glycaemic_failure_threshold_hba1cs_interim", indexes=c("patid", "dstartdate", "drug_class"))
 
 glycaemic_failure_threshold_hba1cs <- glycaemic_failure %>%
   left_join(glycaemic_failure_threshold_hba1cs, by=c("patid", "dstartdate", "drug_class")) %>%
-  analysis$cached("glycaemic_failure_threshold_hba1cs", indexes=c("patid", "dstartdate", "drug_class"))
+  analysis$cached2("glycaemic_failure_threshold_hba1cs", indexes=c("patid", "dstartdate", "drug_class"))
 
 
 ## Fail threshold reached: whether there is an HbA1c at/below the threshold value prior to failure
@@ -169,5 +184,7 @@ glycaemic_failure_thresholds_reached <- glycaemic_failure_thresholds_reached %>%
   relocate(hba1c_fail_8.5_reached, .after=hba1c_fail_8.5_reason) %>%
   relocate(hba1c_fail_baseline_reached, .after=hba1c_fail_baseline_reason) %>%
   relocate(hba1c_fail_baseline_0.5_reached, .after=hba1c_fail_baseline_0.5_reason) %>%
-  analysis$cached("glycaemic_failure", indexes=c("patid", "dstartdate", "drug_class"))
+  analysis$cached2("glycaemic_failure", indexes=c("patid", "dstartdate", "drug_class"))
 
+#analysis$cached2("glycaemic_failure") %>% count()
+#3,765,720

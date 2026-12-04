@@ -5,25 +5,23 @@
 ############################################################################################
 
 # Setup
-require(tidyverse)
-library(aurum)
+source("shared/00_config.R")
+source("shared/00_functions.R")
 
-rm(list=ls())
+con <- connect()
+cprd <- con$cprd
 
-cprd = CPRDData$new(cprdEnv = "diabetes-jun2024",cprdConf = "~/.aurum.yaml")
-
-analysis = cprd$analysis("mm")
-
+analysis <- an(cprd, "mm")
 
 
 
 ############################################################################################
 
 # Bring together drug class start dates (from drug_start_stop) and code max prescription dates
-drug_class_start_stop <- drug_class_start_stop %>% analysis$cached("drug_class_start_stop")
+drug_class_start_stop <- analysis$cached2("drug_class_start_stop")
 
 # Load all prescribing records
-all_scripts_long <- all_scripts_long %>% analysis$cached("all_scripts_long")
+all_scripts_long <- analysis$cached2("all_scripts_long")
 
 # Only take relevant scripts from dstartdate_class up to 15 months
 adherence_relevant_scripts <- drug_class_start_stop %>%
@@ -49,7 +47,10 @@ adherence_relevant_scripts <- drug_class_start_stop %>%
   ) %>%
   
   # Cache
-  analysis$cached("adherence_relevant_scripts", indexes = c("patid", "drug_class", "dstartdate_class"))
+  analysis$cached2("adherence_relevant_scripts", indexes = c("patid", "drug_class", "dstartdate_class"))
+
+#analysis$cached2("adherence_relevant_scripts") %>% count()
+#55,552,630
   
 
 ############################################################################################
@@ -82,7 +83,7 @@ adherence_relevant_scripts_duration <- adherence_relevant_scripts %>%
   ) %>%
   
   # Cache
-  analysis$cached("adherence_relevant_scripts_duration", indexes = c("patid", "drug_class", "dstartdate_class"))
+  analysis$cached2("adherence_relevant_scripts_duration", indexes = c("patid", "drug_class", "dstartdate_class"))
   
 
 
@@ -91,11 +92,11 @@ adherence_relevant_scripts_duration <- adherence_relevant_scripts %>%
 # Calculate start/stop dates: Bring together drug class start/stop dates (from drug_start_stop) and HbA1c response dates
 
 ## Load cached drug class start/stop tables
-combo_class_start_stop <- combo_class_start_stop %>% analysis$cached("combo_class_start_stop")
+combo_class_start_stop <- analysis$cached2("combo_class_start_stop")
 
 ## Load HbA1c outcome datasets (post-initiation)
-post12m_hba1c <- post12m_hba1c %>% analysis$cached("post12m_hba1c")
-post6m_hba1c <- post6m_hba1c %>% analysis$cached("post6m_hba1c")
+post12m_hba1c <- analysis$cached2("post12m_hba1c")
+post6m_hba1c <- analysis$cached2("post6m_hba1c")
 
 # Adherence measures:
 # - Start: dstartdate_class
@@ -159,7 +160,10 @@ adherence_start_stop <- drug_class_start_stop %>%
   
   # Keep only what is needed for adherence evaluation
   select(patid, drug_class, dstartdate_class, max_adherence_date_12m, max_adherence_date_resphba1c) %>%
-  analysis$cached("adherence_start_stop", indexes = c("patid", "drug_class", "dstartdate_class"))
+  analysis$cached2("adherence_start_stop", indexes = c("patid", "drug_class", "dstartdate_class"))
+
+#analysis$cached2("adherence_start_stop") %>% count()
+#5,992,175
 
 
 ############################################################################################
@@ -196,9 +200,7 @@ base_data_stockpilling <- adherence_relevant_scripts_duration %>%
   ungroup() %>%
   
   ## Cache
-  analysis$cached("base_data_stockpilling", indexes = c("patid", "drug_class", "dstartdate_class"))
-
-
+  analysis$cached2("base_data_stockpilling", indexes = c("patid", "drug_class", "dstartdate_class"))
 
 
 ############################################################################################
@@ -223,7 +225,7 @@ compute_mpr_12m <- base_data_stockpilling %>%
   filter(effective_start_date >= dstartdate_class & effective_start_date < max_adherence_date_12m) %>%
   
   ## Cache
-  analysis$cached("compute_mpr_12m_interim_1") %>%
+  analysis$cached2("compute_mpr_12m_interim_1") %>%
   
   ## Group by patid, drug_class and dstartdate_class
   group_by(patid, drug_class, dstartdate_class, max_adherence_date_12m) %>%
@@ -251,7 +253,7 @@ compute_mpr_12m <- base_data_stockpilling %>%
   ) %>%
   
   ## Cache
-  analysis$cached("compute_mpr_stata_12m_interim_2") %>%
+  analysis$cached2("compute_mpr_stata_12m_interim_2") %>%
   
   ## Calculate different MPRs
   mutate(
@@ -311,7 +313,7 @@ compute_mpr_12m <- base_data_stockpilling %>%
   ) %>%
   
   ## Cache
-  analysis$cached("compute_mpr_12m", indexes = c("patid", "drug_class", "dstartdate_class"))
+  analysis$cached2("compute_mpr_12m", indexes = c("patid", "drug_class", "dstartdate_class"))
   
 
 
@@ -328,7 +330,7 @@ compute_mpr_resphba1c <- base_data_stockpilling %>%
   filter(effective_start_date >= dstartdate_class & effective_start_date < max_adherence_date_resphba1c) %>%
   
   ## Cache
-  analysis$cached("compute_mpr_resphba1c_interim_1") %>%
+  analysis$cached2("compute_mpr_resphba1c_interim_1") %>%
   
   ## Group by patid, drug_class and dstartdate_class
   group_by(patid, drug_class, dstartdate_class, max_adherence_date_resphba1c) %>%
@@ -356,7 +358,7 @@ compute_mpr_resphba1c <- base_data_stockpilling %>%
   ) %>%
   
   ## Cache
-  analysis$cached("compute_mpr_stata_resphba1c_interim_2") %>%
+  analysis$cached2("compute_mpr_stata_resphba1c_interim_2") %>%
   
   ## Calculate different MPRs
   mutate(
@@ -416,8 +418,7 @@ compute_mpr_resphba1c <- base_data_stockpilling %>%
   ) %>%
   
   ## Cache
-  analysis$cached("compute_mpr_resphba1c", indexes = c("patid", "drug_class", "dstartdate_class"))
-
+  analysis$cached2("compute_mpr_resphba1c", indexes = c("patid", "drug_class", "dstartdate_class"))
 
 
 ############################################################################################
@@ -463,7 +464,10 @@ mfn_first_initiation_adherence <- drug_class_start_stop %>%
     MPR_min1_resphba1c_MFN_hist = MPR_min1_resphba1c
   ) %>%
   
-  analysis$cached("mfn_first_initiation_adherence", indexes = "patid")
+  analysis$cached2("mfn_first_initiation_adherence", indexes = "patid")
+
+#analysis$cached2("mfn_first_initiation_adherence") %>% count()
+#1,602,006
 
 
 ############################################################################################
@@ -524,6 +528,7 @@ adherence <- drug_class_start_stop %>%
   select(-dstartdate_class_MFN) %>%
   
   ## Cache
-  analysis$cached("adherence", indexes = c("patid", "drug_class", "dstartdate_class"))
+  analysis$cached2("adherence", indexes = c("patid", "drug_class", "dstartdate_class"))
 
-
+#analysis$cached2("adherence") %>% count()
+#5,990,512

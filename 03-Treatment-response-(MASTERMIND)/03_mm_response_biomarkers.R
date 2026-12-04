@@ -1,4 +1,3 @@
-
 # Extracts 6 month and 12 month response biomarkers
 ## 6 month response: must be at least 3 months from drug start date, before another drug class added/removed, and no later than drug stop date + 91 days
 ## 12 month response: must be at least 9 months from drug start date, before another drug class added/removed, and no later than drug stop date + 91 days
@@ -7,7 +6,7 @@
 # (Unlike for baseline biomarkers): only want for first instances of drug class (i.e. not where patient has taken drug, stopped, and then restarted)
 # HbA1c only: response missing where timeprevcombo<=61 days before drug initiation
 
-# All biomarker tests merged with all drug start and stop dates (plus timetochange, timeaddrem and multi_drug_start from mm_combo_start_stop = combination start stop table) in script 02_mm_baseline_biomarkers - tables created have names of the form 'mm_full_{biomarker}_drug_merge'
+# Biomarker readings are read from the narrow tables made in 02_mm_baseline_biomarkers.R (mm_slim_{biomarker}), with drug start and stop dates and variables from mm_combo_start_stop
 
 # Also finds date of next eGFR measurement post-baseline and date of 40%/50% decline in eGFR outcome (if present)
 # And whether microalbuminuria at baseline is confirmed, and date of new macroalbuminuria (ACR>30 mg/mmol)
@@ -16,31 +15,60 @@
 ############################################################################################
 
 # Setup
-library(tidyverse)
-library(aurum)
-library(EHRBiomarkr)
-rm(list=ls())
+source("shared/00_config.R")
+source("shared/00_functions.R")
 
-cprd = CPRDData$new(cprdEnv = "diabetes-jun2024",cprdConf = "~/.aurum.yaml")
-#codesets = cprd$codesets()
-#codes = codesets$getAllCodeSetVersion(v = "01/06/2024")
+con <- connect()
+cprd <- con$cprd
 
-analysis = cprd$analysis("mm")
+analysis <- an(cprd, "mm")
+
+combo_start_stop <- analysis$cached2("combo_start_stop")
+
+
+############################################################################################
+
+## Closest-value entries for this script (base entry cv_base / cv_mk() in shared/00_config.R)
+
+hba1c_resp_blank <- 61   # HbA1c response missing where timeprevcombo <= this many days before drug start
+
+# MM post-start 6 and 12 month values (window per row from timetoaddrem_class / timetochange_class)
+# tag, min_days (first valid day), cap (longest window), cut (no rows if the window is shorter), target
+cv_post <- function(tag, min_days, cap, cut, target, cens = FALSE) {
+  e <- cv_mk(keys = c("patid", "dstartdate", "drug_substance"), index_col = "dstartdate", diff = "drugdatediff",
+             window = "row", target = target, desc_for = NULL,
+             out = c(value = paste0("post_biomarker_", tag), date = paste0("post_biomarker_", tag, "date"),
+                     diff = paste0("post_biomarker_", tag, "drugdiff")))
+  e$tag <- tag; e$min_days <- min_days; e$cap <- cap; e$cut <- cut
+  e$extra_terms <- if (cens) c("ifelse(is.na(timetonextgroup_cens), CAP, timetonextgroup_cens)",
+                               "ifelse(is.na(timetogroupstop_cens), CAP, timetogroupstop_cens+91)") else character(0)
+  e$prepare <- if (cens) {
+    function(d, extra) d %>%
+      filter(drug_class == "GLP1" & drug_instance == 1) %>%
+      inner_join(extra, by = c("patid", "dstartdate", "drug_substance"))   # extra = glp1_group_starts
+  } else {
+    function(d, extra) d %>% filter(drug_instance == 1)
+  }
+  e$select <- if (cens) function(nm) c("patid", "dstartdate", "drug_substance", nm$value, nm$date, nm$diff)
+              else function(nm) c("patid", "dstartdate", "drug_class", "drug_substance", nm$value, nm$date, nm$diff)
+  e
+}
+cv_entries$mm_6m <- cv_post("6m", 91, 274, 91, 183)
+cv_entries$mm_12m <- cv_post("12m", 274, 457, 274, 365)
+cv_entries$mm_6m_cens <- cv_post("6m", 91, 274, 91, 183, cens = TRUE)
+cv_entries$mm_12m_cens <- cv_post("12m", 274, 457, 274, 365, cens = TRUE)
 
 
 ############################################################################################
 
 # Define biomarkers (can include HbA1c as processed the same as others; don't include height)
-## If you add biomarker to the end of this list, code should run fine to incorporate new biomarker, as long as you delete final 'mm_response_biomarkers' table
 
-biomarkers <- c("weight", "bmi", "fastingglucose", "hdl", "triglyceride", "creatinine_blood", "ldl", "alt", "ast", "totalcholesterol", "dbp", "sbp", "acr", "hba1c", "egfr", "albumin_blood", "bilirubin", "haematocrit", "haemoglobin", "pcr", "acr_from_separate", "eosinophils")
+biomarkers <- items_for("mm", "response")
 
 
 ############################################################################################
 
 # Pull out 6 month and 12 month biomarker values
-
-## Loop through slim biomarker drug merge tables (made in 02_mm_baseline_biomarkers from the full merge tables: mm_slim_{biomarker}_drug_merge)
 
 ## Just keep first instance
 
@@ -51,117 +79,37 @@ biomarkers <- c("weight", "bmi", "fastingglucose", "hdl", "triglyceride", "creat
 ## Then use closest date to 6/12 months post drug start date
 ### May be multiple values; use minimum (rows with missing values are ordered after those with values, but still count for the closest time)
 ### Can get duplicates where person has identical results on the same day/days equidistant from 6/12 months post drug start - choose first row when ordered by drugdatediff
+### Rules and column names: closest_value() and the mm_6m, mm_12m (and _cens) entries below
 
-# Then combine with baseline values and find response
-## Remove HbA1c responses where timeprevcombo<=61 days i.e. where change glucose-lowering meds less than 61 days before current drug initiation
-
-
-# 6 month response
-
-for (i in biomarkers) {
-  
-  print(i)
-  
-  slim_tablename <- paste0("slim_", i, "_drug_merge")
-  post6m_table_name <- paste0("post6m_", i)
-
-  if (analysis$tableExists(paste0(analysis$name, "_", post6m_table_name))) {
-    assign(post6m_table_name, post6m_table_name %>% analysis$cached(post6m_table_name))
-    next
-  }
-
-  data <- slim_tablename %>% analysis$cached(slim_tablename) %>%
-
-    filter(drug_instance==1)  %>%
-
-    mutate(minvaliddate6m = sql("date_add(dstartdate, interval 91 day)"),
-
-           # pmin gets translated to SQL LEAST which doesn't like missing values
-           maxtime6m = pmin(ifelse(is.na(timetoaddrem_class), 274, timetoaddrem_class),
-                            ifelse(is.na(timetochange_class), 274, timetochange_class+91), 274, na.rm=TRUE),
-
-           lastvaliddate6m=if_else(maxtime6m<91, NA, sql("date_add(dstartdate, interval maxtime6m day)"))) %>%
-
-    filter(date>=minvaliddate6m & date<=lastvaliddate6m) %>%
-
-    mutate(absdiff=abs(183-drugdatediff), na_value=is.na(testvalue)) %>%
-
-    group_by(patid, dstartdate, drug_substance) %>%
-
-    dbplyr::window_order(absdiff, na_value, testvalue, drugdatediff) %>%
-    filter(row_number()==1) %>%
-    filter(!is.na(testvalue)) %>%
-
-    ungroup() %>%
-
-    rename(post_biomarker_6m=testvalue,
-           post_biomarker_6mdate=date,
-           post_biomarker_6mdrugdiff=drugdatediff) %>%
-
-    select(patid, dstartdate, drug_class, drug_substance, post_biomarker_6m, post_biomarker_6mdate, post_biomarker_6mdrugdiff) %>%
-
-    analysis$cached(post6m_table_name, indexes=c("patid", "dstartdate", "drug_substance"))
-  
-  assign(post6m_table_name, data)
-  
+period_dates <- function(analysis) {
+  analysis$cached2("drug_start_stop") %>%
+    left_join(analysis$cached2("combo_start_stop") %>% select(patid, dcstartdate, timetoaddrem_class, timetochange_class), by=c("patid","dstartdate"="dcstartdate")) %>%
+    select(patid, dstartdate, drug_class, drug_substance, drug_instance, timetoaddrem_class, timetochange_class)
 }
 
+# GLP1 group periods and baseline HbA1c for them (02_mm_baseline_biomarkers.R)
+glp1_cens_periods <- analysis$cached2("glp1_cens_periods")
 
-# 12 month response
+baseline_biomarkers_cens <- analysis$cached2("baseline_biomarkers_cens")
 
-for (i in biomarkers) {
-  
-  print(i)
-  
-  slim_tablename <- paste0("slim_", i, "_drug_merge")
-  post12m_table_name <- paste0("post12m_", i)
-
-  if (analysis$tableExists(paste0(analysis$name, "_", post12m_table_name))) {
-    assign(post12m_table_name, post12m_table_name %>% analysis$cached(post12m_table_name))
-    next
-  }
-
-  data <- slim_tablename %>% analysis$cached(slim_tablename) %>%
-
-    filter(drug_instance==1)  %>%
-
-    mutate(minvaliddate12m = sql("date_add(dstartdate, interval 274 day)"),
-
-           # pmin gets translated to SQL LEAST which doesn't like missing values
-           maxtime12m = pmin(ifelse(is.na(timetoaddrem_class), 457, timetoaddrem_class),
-                            ifelse(is.na(timetochange_class), 457, timetochange_class+91), 457, na.rm=TRUE),
-
-           lastvaliddate12m=if_else(maxtime12m<274, NA, sql("date_add(dstartdate, interval maxtime12m day)"))) %>%
-
-    filter(date>=minvaliddate12m & date<=lastvaliddate12m) %>%
-
-    mutate(absdiff=abs(365-drugdatediff), na_value=is.na(testvalue)) %>%
-
-    group_by(patid, dstartdate, drug_substance) %>%
-
-    dbplyr::window_order(absdiff, na_value, testvalue, drugdatediff) %>%
-    filter(row_number()==1) %>%
-    filter(!is.na(testvalue)) %>%
-
-    ungroup() %>%
-
-    rename(post_biomarker_12m=testvalue,
-           post_biomarker_12mdate=date,
-           post_biomarker_12mdrugdiff=drugdatediff) %>%
-
-    select(patid, dstartdate, drug_class, drug_substance, post_biomarker_12m, post_biomarker_12mdate, post_biomarker_12mdrugdiff) %>%
-
-    analysis$cached(post12m_table_name, indexes=c("patid", "dstartdate", "drug_substance"))
-  
-  assign(post12m_table_name, data)
-  
+make_post <- function(b, ctx, tag, cens) {
+  analysis <- an(ctx$cprd, "mm")
+  extra <- if (cens) analysis$cached2("glp1_cens_periods") %>%
+    filter(glp1_group_start_cens==1) %>%
+    select(patid, dstartdate, drug_substance, timetonextgroup_cens, timetogroupstop_cens)
+  name <- paste0("post", tag, if (cens) "_cens", "_", b)
+  closest_value(analysis$cached2(paste0("slim_", b)), period_dates(analysis), cv_entries[[paste0("mm_", tag, if (cens) "_cens")]], b, extra=extra) %>%
+    analysis$cached2(name, indexes=c("patid", "dstartdate", "drug_substance"))
+  invisible(name)
 }
+
+run_items(biomarkers, function(b, ctx) make_post(b, ctx, "6m", FALSE), ctx = con, n_workers = n_workers, label = "6 month response")
+run_items(biomarkers, function(b, ctx) make_post(b, ctx, "12m", FALSE), ctx = con, n_workers = n_workers, label = "12 month response")
 
 
 # Combine with baseline values and find response
 
-baseline_biomarkers <- baseline_biomarkers %>% analysis$cached("baseline_biomarkers")
-combo_start_stop <- combo_start_stop %>% analysis$cached("combo_start_stop")
+baseline_biomarkers <- analysis$cached2("baseline_biomarkers")
 
 response_biomarkers <- baseline_biomarkers %>%
   left_join((combo_start_stop %>% select(patid, dcstartdate, timeprevcombo_class)), by=c("patid", "dstartdate"="dcstartdate")) %>%
@@ -172,8 +120,8 @@ for (i in biomarkers) {
   
   print(i)
   
-  post6m_table <- get(paste0("post6m_", i))
-  post12m_table <- get(paste0("post12m_", i))
+  post6m_table <- analysis$cached2(paste0("post6m_", i))
+  post12m_table <- analysis$cached2(paste0("post12m_", i))
 
   pre_biomarker_variable <- as.symbol(paste0("pre", i))
   pre_biomarker_date_variable <- as.symbol(paste0("pre", i, "date"))
@@ -197,12 +145,12 @@ for (i in biomarkers) {
   
   if (i=="hba1c") {
     response_biomarkers <- response_biomarkers %>%
-      mutate(post_biomarker_6m=ifelse(!is.na(timeprevcombo_class) & timeprevcombo_class<=61, NA, post_biomarker_6m),
-             post_biomarker_6mdate=if_else(!is.na(timeprevcombo_class) & timeprevcombo_class<=61, as.Date(NA), post_biomarker_6mdate),
-             post_biomarker_6mdrugdiff=ifelse(!is.na(timeprevcombo_class) & timeprevcombo_class<=61, NA, post_biomarker_6mdrugdiff),
-             post_biomarker_12m=ifelse(!is.na(timeprevcombo_class) & timeprevcombo_class<=61, NA, post_biomarker_12m),
-             post_biomarker_12mdate=if_else(!is.na(timeprevcombo_class) & timeprevcombo_class<=61, as.Date(NA), post_biomarker_12mdate),
-             post_biomarker_12mdrugdiff=ifelse(!is.na(timeprevcombo_class) & timeprevcombo_class<=61, NA, post_biomarker_12mdrugdiff))
+      mutate(post_biomarker_6m=ifelse(!is.na(timeprevcombo_class) & timeprevcombo_class<=!!hba1c_resp_blank, NA, post_biomarker_6m),
+             post_biomarker_6mdate=if_else(!is.na(timeprevcombo_class) & timeprevcombo_class<=!!hba1c_resp_blank, as.Date(NA), post_biomarker_6mdate),
+             post_biomarker_6mdrugdiff=ifelse(!is.na(timeprevcombo_class) & timeprevcombo_class<=!!hba1c_resp_blank, NA, post_biomarker_6mdrugdiff),
+             post_biomarker_12m=ifelse(!is.na(timeprevcombo_class) & timeprevcombo_class<=!!hba1c_resp_blank, NA, post_biomarker_12m),
+             post_biomarker_12mdate=if_else(!is.na(timeprevcombo_class) & timeprevcombo_class<=!!hba1c_resp_blank, as.Date(NA), post_biomarker_12mdate),
+             post_biomarker_12mdrugdiff=ifelse(!is.na(timeprevcombo_class) & timeprevcombo_class<=!!hba1c_resp_blank, NA, post_biomarker_12mdrugdiff))
   }
    
    
@@ -221,7 +169,7 @@ for (i in biomarkers) {
            {{post_12m_biomarker_date_variable}}:=post_biomarker_12mdate,
            {{post_12m_biomarker_drugdiff_variable}}:=post_biomarker_12mdrugdiff) %>%
     
-    analysis$cached(interim_response_biomarker_table, indexes=c("patid", "dstartdate", "drug_substance"))
+    analysis$cached2(interim_response_biomarker_table, indexes=c("patid", "dstartdate", "drug_substance"))
   
 }
 
@@ -234,11 +182,7 @@ for (i in biomarkers) {
 
 ### Add in next eGFR measurement
 
-analysis = cprd$analysis("all")
-
-egfr_long <- egfr_long %>% analysis$cached("patid_clean_egfr_medcodes")
-
-analysis = cprd$analysis("mm")
+egfr_long <- an(cprd, "all_patid")$cached2("clean_egfr_medcodes")
 
 next_egfr <- baseline_biomarkers %>%
   select(patid, drug_substance, dstartdate, preegfrdate) %>%
@@ -246,7 +190,7 @@ next_egfr <- baseline_biomarkers %>%
   filter(datediff(date, preegfrdate)>0) %>%
   group_by(patid, drug_substance, dstartdate) %>%
   summarise(next_egfr_date=min(date, na.rm=TRUE)) %>%
-  analysis$cached("response_biomarkers_next_egfr", indexes=c("patid", "dstartdate", "drug_substance"))
+  analysis$cached2("response_biomarkers_next_egfr", indexes=c("patid", "dstartdate", "drug_substance"))
 
 
 ### Add in 40% decline in eGFR outcome: both based on single measurement and where confirmed by a second measurement at least 28 days later
@@ -257,13 +201,13 @@ egfr_40_dates <- baseline_biomarkers %>%
   left_join(egfr_long, by="patid") %>%
   filter(datediff(date, preegfrdate)>0 & testvalue<=0.6*preegfr) %>%
   rename(egfr_40_date=date) %>%
-  analysis$cached("response_biomarkers_egfr40_dates", indexes=c("patid", "dstartdate", "drug_substance", "egfr_40_date"))
+  analysis$cached2("response_biomarkers_egfr40_dates", indexes=c("patid", "dstartdate", "drug_substance", "egfr_40_date"))
 
 egfr40_decline <- egfr_40_dates %>%
   group_by(patid, drug_substance, dstartdate) %>%
   summarise(egfr_40_decline_date=min(egfr_40_date, na.rm=TRUE)) %>%
   ungroup() %>%
-  analysis$cached("response_biomarkers_egfr40_decline", indexes=c("patid", "dstartdate", "drug_substance"))
+  analysis$cached2("response_biomarkers_egfr40_decline", indexes=c("patid", "dstartdate", "drug_substance"))
 
 egfr40_decline_confirmed <- egfr_40_dates %>%
   select(-testvalue) %>%
@@ -272,7 +216,7 @@ egfr40_decline_confirmed <- egfr_40_dates %>%
   group_by(patid, drug_substance, dstartdate) %>%
   summarise(egfr_40_decline_date_confirmed=min(egfr_40_date, na.rm=TRUE)) %>%
   ungroup() %>%
-  analysis$cached("response_biomarkers_egfr40_decline_confirmed", indexes=c("patid", "dstartdate", "drug_substance"))
+  analysis$cached2("response_biomarkers_egfr40_decline_confirmed", indexes=c("patid", "dstartdate", "drug_substance"))
   
   
 ### Add in 50% decline in eGFR outcome: confirmed and not
@@ -281,13 +225,13 @@ egfr_50_dates <- baseline_biomarkers %>%
   left_join(egfr_long, by="patid") %>%
   filter(datediff(date, preegfrdate)>0 & testvalue<=0.5*preegfr) %>%
   rename(egfr_50_date=date) %>%
-  analysis$cached("response_biomarkers_egfr50_dates", indexes=c("patid", "dstartdate", "drug_substance", "egfr_50_date"))
+  analysis$cached2("response_biomarkers_egfr50_dates", indexes=c("patid", "dstartdate", "drug_substance", "egfr_50_date"))
 
 egfr50_decline <- egfr_50_dates %>%
   group_by(patid, drug_substance, dstartdate) %>%
   summarise(egfr_50_decline_date=min(egfr_50_date, na.rm=TRUE)) %>%
   ungroup() %>%
-  analysis$cached("response_biomarkers_egfr50_decline", indexes=c("patid", "dstartdate", "drug_substance"))
+  analysis$cached2("response_biomarkers_egfr50_decline", indexes=c("patid", "dstartdate", "drug_substance"))
 
 egfr50_decline_confirmed <- egfr_50_dates %>%
   select(-testvalue) %>%
@@ -296,32 +240,15 @@ egfr50_decline_confirmed <- egfr_50_dates %>%
   group_by(patid, drug_substance, dstartdate) %>%
   summarise(egfr_50_decline_date_confirmed=min(egfr_50_date, na.rm=TRUE)) %>%
   ungroup() %>%
-  analysis$cached("response_biomarkers_egfr50_decline_confirmed", indexes=c("patid", "dstartdate", "drug_substance"))
-
+  analysis$cached2("response_biomarkers_egfr50_decline_confirmed", indexes=c("patid", "dstartdate", "drug_substance"))
 
 
 ## ACR
 
 ### Add in whether baseline microalbuminuria is confirmed by previous or next measurement
 
-analysis = cprd$analysis("all")
-
-#### First combine all ACR readings - if both on same day, use value not from separate (no duplicate patid-date combos in either clean_acr_medcodes or clean_acr_from_separate_medcodes tables)
-acr_together <- acr_together %>% analysis$cached("patid_clean_acr_medcodes")
-acr_separate <- acr_separate %>% analysis$cached("patid_clean_acr_from_separate_medcodes")
-
-acr_long <- acr_together %>%
-  mutate(source="together") %>%
-  union_all((acr_separate %>% mutate(source="separate"))) %>%
-  group_by(patid, date) %>%
-  mutate(count=n()) %>%
-  ungroup() %>%
-  filter(count==1 | (count==2 & source=="together")) %>%
-  select(patid, date, testvalue) %>%
-  analysis$cached("patid_acr_long", indexes=c("patid", "date", "testvalue"))
-
-
-analysis = cprd$analysis("mm")
+#### All ACR readings - if both on same day, use value not from separate (acr_long: features/01_biomarkers.R)
+acr_long <- an(cprd, "all_patid")$cached2("acr_long")
 
 prev_acr <- baseline_biomarkers %>%
   select(patid, dstartdate, drug_substance, preacrdate) %>%
@@ -333,13 +260,13 @@ prev_acr <- baseline_biomarkers %>%
          preacr_next = ifelse(row_number()==n(), NA, lead(testvalue)),
          preacr_next_date=ifelse(row_number()==n(), NA, lead(date))) %>%
   ungroup() %>%
-  analysis$cached("response_biomarkers_acr_confirmed_interim", indexes=c("patid", "dstartdate", "drug_substance"))
+  analysis$cached2("response_biomarkers_acr_confirmed_interim", indexes=c("patid", "dstartdate", "drug_substance"))
 
 prev_acr <- prev_acr %>%
   filter(date==preacrdate) %>%
   mutate(preacr_confirmed = ifelse(testvalue >= 3 & (preacr_previous >= 3 & datediff(preacr_previous_date, preacrdate) <=7 & datediff(preacr_previous_date, preacrdate) >= -730 | preacr_next >= 3), TRUE, FALSE)) %>%
   select(patid, dstartdate, drug_substance, preacr_confirmed, preacr_previous, preacr_previous_date, preacr_next, preacr_next_date) %>%
-  analysis$cached("response_biomarkers_acr_confirmed", indexes=c("patid", "dstartdate", "drug_substance"))
+  analysis$cached2("response_biomarkers_acr_confirmed", indexes=c("patid", "dstartdate", "drug_substance"))
 
 
 ### Add in new macroalbuminuria for those with confirmed microalbuminuria at baseline
@@ -349,14 +276,14 @@ new_macroalb <- baseline_biomarkers %>%
   left_join(acr_long, by="patid") %>%
   left_join(prev_acr, by=c("patid", "dstartdate", "drug_substance")) %>%
   filter(date>preacrdate) %>%
-  analysis$cached("response_biomarkers_macroalb_interim", indexes=c("patid", "dstartdate", "drug_substance"))
+  analysis$cached2("response_biomarkers_macroalb_interim", indexes=c("patid", "dstartdate", "drug_substance"))
 
 new_macroalb <- new_macroalb %>%
   group_by(patid, dstartdate, drug_substance) %>%
   dbplyr::window_order(date) %>%
   mutate(nextvalue = lead(testvalue)) %>%
   ungroup() %>%
-  analysis$cached("response_biomarkers_macroalb_interim_2", indexes=c("patid", "dstartdate", "drug_substance"))
+  analysis$cached2("response_biomarkers_macroalb_interim_2", indexes=c("patid", "dstartdate", "drug_substance"))
 
 new_macroalb <- new_macroalb %>%
   filter(preacr_confirmed == T & testvalue >=30 | 
@@ -364,7 +291,7 @@ new_macroalb <- new_macroalb %>%
   group_by(patid, drug_substance, dstartdate) %>%
   summarise(macroalb_date=min(date, na.rm=TRUE)) %>%
   ungroup() %>%
-  analysis$cached("response_biomarkers_macroalb", indexes=c("patid", "dstartdate", "drug_substance"))
+  analysis$cached2("response_biomarkers_macroalb", indexes=c("patid", "dstartdate", "drug_substance"))
 
 
 ############################################################################################
@@ -386,7 +313,10 @@ response_biomarkers <- response_biomarkers %>%
   relocate(prehba1c2yrs, .after=hba1cresp12m) %>%
   relocate(prehba1c2yrsdate, .after=prehba1c2yrs) %>%
   relocate(prehba1c2yrsdrugdiff, .after=prehba1c2yrsdate) %>%
-  analysis$cached("response_biomarkers", indexes=c("patid", "dstartdate", "drug_substance"))
+  analysis$cached2("response_biomarkers", indexes=c("patid", "dstartdate", "drug_substance"))
+
+#response_biomarkers %>% count()
+#4,372,804
 
 
 ############################################################################################
@@ -400,122 +330,8 @@ response_biomarkers <- response_biomarkers %>%
 ## HbA1c: baseline is prehba1c_cens (excludes values before timeprevcombo_cens), and response missing where timeprevcombo_cens<=61 days
 ## Other biomarkers: baseline is pre{biomarker}, as above
 
-glp1_cens_periods <- glp1_cens_periods %>% analysis$cached("glp1_cens_periods")
-baseline_biomarkers_cens <- baseline_biomarkers_cens %>% analysis$cached("baseline_biomarkers_cens")
-
-glp1_group_starts <- glp1_cens_periods %>%
-  filter(glp1_group_start_cens==1) %>%
-  select(patid, dstartdate, drug_substance, timetonextgroup_cens, timetogroupstop_cens)
-
-
-# 6 month response
-
-for (i in biomarkers) {
-
-  print(i)
-
-  slim_tablename <- paste0("slim_", i, "_drug_merge")
-  post6m_cens_table_name <- paste0("post6m_cens_", i)
-
-  if (analysis$tableExists(paste0(analysis$name, "_", post6m_cens_table_name))) {
-    assign(post6m_cens_table_name, post6m_cens_table_name %>% analysis$cached(post6m_cens_table_name))
-    next
-  }
-
-  data <- slim_tablename %>% analysis$cached(slim_tablename) %>%
-
-    filter(drug_class=="GLP1" & drug_instance==1)  %>%
-
-    inner_join(glp1_group_starts, by=c("patid", "dstartdate", "drug_substance")) %>%
-
-    mutate(minvaliddate6m = sql("date_add(dstartdate, interval 91 day)"),
-
-           # pmin gets translated to SQL LEAST which doesn't like missing values
-           maxtime6m = pmin(ifelse(is.na(timetoaddrem_class), 274, timetoaddrem_class),
-                            ifelse(is.na(timetochange_class), 274, timetochange_class+91),
-                            ifelse(is.na(timetonextgroup_cens), 274, timetonextgroup_cens),
-                            ifelse(is.na(timetogroupstop_cens), 274, timetogroupstop_cens+91), 274, na.rm=TRUE),
-
-           lastvaliddate6m=if_else(maxtime6m<91, NA, sql("date_add(dstartdate, interval maxtime6m day)"))) %>%
-
-    filter(date>=minvaliddate6m & date<=lastvaliddate6m) %>%
-
-    mutate(absdiff=abs(183-drugdatediff), na_value=is.na(testvalue)) %>%
-
-    group_by(patid, dstartdate, drug_substance) %>%
-
-    dbplyr::window_order(absdiff, na_value, testvalue, drugdatediff) %>%
-    filter(row_number()==1) %>%
-    filter(!is.na(testvalue)) %>%
-
-    ungroup() %>%
-
-    rename(post_biomarker_6m=testvalue,
-           post_biomarker_6mdate=date,
-           post_biomarker_6mdrugdiff=drugdatediff) %>%
-
-    select(patid, dstartdate, drug_substance, post_biomarker_6m, post_biomarker_6mdate, post_biomarker_6mdrugdiff) %>%
-
-    analysis$cached(post6m_cens_table_name, indexes=c("patid", "dstartdate", "drug_substance"))
-
-  assign(post6m_cens_table_name, data)
-
-}
-
-
-# 12 month response
-
-for (i in biomarkers) {
-
-  print(i)
-
-  slim_tablename <- paste0("slim_", i, "_drug_merge")
-  post12m_cens_table_name <- paste0("post12m_cens_", i)
-
-  if (analysis$tableExists(paste0(analysis$name, "_", post12m_cens_table_name))) {
-    assign(post12m_cens_table_name, post12m_cens_table_name %>% analysis$cached(post12m_cens_table_name))
-    next
-  }
-
-  data <- slim_tablename %>% analysis$cached(slim_tablename) %>%
-
-    filter(drug_class=="GLP1" & drug_instance==1)  %>%
-
-    inner_join(glp1_group_starts, by=c("patid", "dstartdate", "drug_substance")) %>%
-
-    mutate(minvaliddate12m = sql("date_add(dstartdate, interval 274 day)"),
-
-           # pmin gets translated to SQL LEAST which doesn't like missing values
-           maxtime12m = pmin(ifelse(is.na(timetoaddrem_class), 457, timetoaddrem_class),
-                            ifelse(is.na(timetochange_class), 457, timetochange_class+91),
-                            ifelse(is.na(timetonextgroup_cens), 457, timetonextgroup_cens),
-                            ifelse(is.na(timetogroupstop_cens), 457, timetogroupstop_cens+91), 457, na.rm=TRUE),
-
-           lastvaliddate12m=if_else(maxtime12m<274, NA, sql("date_add(dstartdate, interval maxtime12m day)"))) %>%
-
-    filter(date>=minvaliddate12m & date<=lastvaliddate12m) %>%
-
-    mutate(absdiff=abs(365-drugdatediff), na_value=is.na(testvalue)) %>%
-
-    group_by(patid, dstartdate, drug_substance) %>%
-
-    dbplyr::window_order(absdiff, na_value, testvalue, drugdatediff) %>%
-    filter(row_number()==1) %>%
-    filter(!is.na(testvalue)) %>%
-
-    ungroup() %>%
-
-    rename(post_biomarker_12m=testvalue,
-           post_biomarker_12mdate=date,
-           post_biomarker_12mdrugdiff=drugdatediff) %>%
-
-    select(patid, dstartdate, drug_substance, post_biomarker_12m, post_biomarker_12mdate, post_biomarker_12mdrugdiff) %>%
-
-    analysis$cached(post12m_cens_table_name, indexes=c("patid", "dstartdate", "drug_substance"))
-
-  assign(post12m_cens_table_name, data)
-
-}
+run_items(biomarkers, function(b, ctx) make_post(b, ctx, "6m", TRUE), ctx = con, n_workers = n_workers, label = "6 month response cens")
+run_items(biomarkers, function(b, ctx) make_post(b, ctx, "12m", TRUE), ctx = con, n_workers = n_workers, label = "12 month response cens")
 
 
 # Combine with baseline values and find response
@@ -534,8 +350,8 @@ for (i in biomarkers) {
 
   print(i)
 
-  post6m_table <- get(paste0("post6m_cens_", i))
-  post12m_table <- get(paste0("post12m_cens_", i))
+  post6m_table <- analysis$cached2(paste0("post6m_cens_", i))
+  post12m_table <- analysis$cached2(paste0("post12m_cens_", i))
 
   pre_biomarker_variable <- as.symbol(ifelse(i=="hba1c", "prehba1c_cens", paste0("pre", i)))
 
@@ -558,12 +374,12 @@ for (i in biomarkers) {
 
   if (i=="hba1c") {
     response_biomarkers_cens <- response_biomarkers_cens %>%
-      mutate(post_biomarker_6m=ifelse(!is.na(timeprevcombo_cens) & timeprevcombo_cens<=61, NA, post_biomarker_6m),
-             post_biomarker_6mdate=if_else(!is.na(timeprevcombo_cens) & timeprevcombo_cens<=61, as.Date(NA), post_biomarker_6mdate),
-             post_biomarker_6mdrugdiff=ifelse(!is.na(timeprevcombo_cens) & timeprevcombo_cens<=61, NA, post_biomarker_6mdrugdiff),
-             post_biomarker_12m=ifelse(!is.na(timeprevcombo_cens) & timeprevcombo_cens<=61, NA, post_biomarker_12m),
-             post_biomarker_12mdate=if_else(!is.na(timeprevcombo_cens) & timeprevcombo_cens<=61, as.Date(NA), post_biomarker_12mdate),
-             post_biomarker_12mdrugdiff=ifelse(!is.na(timeprevcombo_cens) & timeprevcombo_cens<=61, NA, post_biomarker_12mdrugdiff))
+      mutate(post_biomarker_6m=ifelse(!is.na(timeprevcombo_cens) & timeprevcombo_cens<=!!hba1c_resp_blank, NA, post_biomarker_6m),
+             post_biomarker_6mdate=if_else(!is.na(timeprevcombo_cens) & timeprevcombo_cens<=!!hba1c_resp_blank, as.Date(NA), post_biomarker_6mdate),
+             post_biomarker_6mdrugdiff=ifelse(!is.na(timeprevcombo_cens) & timeprevcombo_cens<=!!hba1c_resp_blank, NA, post_biomarker_6mdrugdiff),
+             post_biomarker_12m=ifelse(!is.na(timeprevcombo_cens) & timeprevcombo_cens<=!!hba1c_resp_blank, NA, post_biomarker_12m),
+             post_biomarker_12mdate=if_else(!is.na(timeprevcombo_cens) & timeprevcombo_cens<=!!hba1c_resp_blank, as.Date(NA), post_biomarker_12mdate),
+             post_biomarker_12mdrugdiff=ifelse(!is.na(timeprevcombo_cens) & timeprevcombo_cens<=!!hba1c_resp_blank, NA, post_biomarker_12mdrugdiff))
   }
 
 
@@ -579,11 +395,14 @@ for (i in biomarkers) {
            {{post_12m_biomarker_date_variable}}:=post_biomarker_12mdate,
            {{post_12m_biomarker_drugdiff_variable}}:=post_biomarker_12mdrugdiff) %>%
 
-    analysis$cached(interim_response_biomarker_table, indexes=c("patid", "dstartdate", "drug_substance"))
+    analysis$cached2(interim_response_biomarker_table, indexes=c("patid", "dstartdate", "drug_substance"))
 
 }
 
 
 response_biomarkers_cens <- response_biomarkers_cens %>%
   select(-c(timeprevcombo_cens, all_of(pre_biomarker_variables))) %>%
-  analysis$cached("response_biomarkers_cens", indexes=c("patid", "dstartdate", "drug_substance"))
+  analysis$cached2("response_biomarkers_cens", indexes=c("patid", "dstartdate", "drug_substance"))
+
+#response_biomarkers_cens %>% count()
+#216,643

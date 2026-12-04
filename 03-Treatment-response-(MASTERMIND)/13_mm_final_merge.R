@@ -16,21 +16,22 @@
 ############################################################################################
 
 # Setup
-library(tidyverse)
-library(aurum)
+source("shared/00_config.R")
+source("shared/00_functions.R")
 library(EHRBiomarkr)
-rm(list=ls())
 
-cprd = CPRDData$new(cprdEnv = "diabetes-jun2024", cprdConf = "~/.aurum.yaml")
+con <- connect()
+cprd <- con$cprd
 
-analysis = cprd$analysis("mm")
+analysis <- an(cprd, "mm")
 
 
 ############################################################################################
 
-# Today's date for table names
+# Date for table names: fill in the run date, keep the same date when restarting a run
 
-today <- format(Sys.Date(), "%Y%m%d")
+today <- "YYYYMMDD"
+#today <- format(Sys.Date(), "%Y%m%d")
 
 
 ############################################################################################
@@ -38,43 +39,41 @@ today <- format(Sys.Date(), "%Y%m%d")
 # Get handles to pre-existing data tables
 
 ## Cohort and patient characteristics including Townsend scores and death causes
-analysis = cprd$analysis("all")
-diabetes_cohort <- diabetes_cohort %>% analysis$cached("diabetes_cohort")
-townsend_score <- townsend_score %>% analysis$cached("patid_townsend_score")
-death_causes <- death_causes %>% analysis$cached("death_causes")
+diabetes_cohort <- an(cprd, "all")$cached2("diabetes_cohort")
+townsend_score <- an(cprd, "all_patid")$cached2("townsend_score")
+death_causes <- an(cprd, "all")$cached2("death_causes")
 
 ## Drug info
-analysis = cprd$analysis("mm")
-drug_start_stop <- drug_start_stop %>% analysis$cached("drug_start_stop")
-combo_start_stop <- combo_start_stop %>% analysis$cached("combo_start_stop")
+drug_start_stop <- analysis$cached2("drug_start_stop")
+combo_start_stop <- analysis$cached2("combo_start_stop")
 
 ## Biomarkers inc. CKD
-# baseline_biomarkers <- baseline_biomarkers %>% analysis$cached("baseline_biomarkers")
-response_biomarkers <- response_biomarkers %>% analysis$cached("response_biomarkers") #includes baseline biomarker values for first instance drug periods so no need to use baseline_biomakers table
-response_biomarkers_cens <- response_biomarkers_cens %>% analysis$cached("response_biomarkers_cens") #GLP1 group-censored (_cens) response variables: GLP1 first instance periods only
-ckd_stages <- ckd_stages %>% analysis$cached("ckd_stages")
+# baseline_biomarkers <- analysis$cached2("baseline_biomarkers")
+response_biomarkers <- analysis$cached2("response_biomarkers") #includes baseline biomarker values for first instance drug periods so no need to use baseline_biomakers table
+response_biomarkers_cens <- analysis$cached2("response_biomarkers_cens") #GLP1 group-censored (_cens) response variables: GLP1 first instance periods only
+ckd_stages <- analysis$cached2("ckd_stages")
 
 ## Comorbidities and eFI
-comorbidities <- comorbidities %>% analysis$cached("comorbidities")
-efi <- efi %>% analysis$cached("efi")
+comorbidities <- analysis$cached2("comorbidities")
+efi <- analysis$cached2("efi")
 
 ## Non-diabetes meds
-non_diabetes_meds <- non_diabetes_meds %>% analysis$cached("non_diabetes_meds")
+non_diabetes_meds <- analysis$cached2("non_diabetes_meds")
 
 ## Smoking status at drug start
-smoking <- smoking %>% analysis$cached("smoking")
+smoking <- analysis$cached2("smoking")
 
 #Alcohol at drug start
-alcohol <- alcohol %>% analysis$cached("alcohol")
+alcohol <- analysis$cached2("alcohol")
 
 ## Discontinuation
-discontinuation <- discontinuation %>% analysis$cached("discontinuation")
+discontinuation <- analysis$cached2("discontinuation")
 
 ## Glycaemic failure
-glycaemic_failure <- glycaemic_failure %>% analysis$cached("glycaemic_failure")
+glycaemic_failure <- analysis$cached2("glycaemic_failure")
 
 ## Adherence
-adherence <- adherence %>% analysis$cached("adherence")
+adherence <- analysis$cached2("adherence")
 
 
 ############################################################################################
@@ -96,40 +95,43 @@ all_diabetes_drug_periods <- all_diabetes %>%
   inner_join(combo_start_stop, by=c("patid", c("dstartdate"="dcstartdate"))) %>%
   mutate(drugline=ifelse(dm_diag_date_all<regstartdate | is.na(dm_diag_date), NA, drugline_all)) %>%
   relocate(drugline, .after=drugline_all) %>%
-  analysis$cached(paste0(today, "_all_1stinstance_interim_1"), indexes=c("patid", "dstartdate", "drug_class", "drug_substance"))
+  analysis$cached2(paste0(today, "_all_1stinstance_interim_1"), indexes=c("patid", "dstartdate", "drug_class", "drug_substance"))
 
-all_diabetes_drug_periods %>% distinct(patid) %>% count()
-# 1,752,846
+#all_diabetes_drug_periods %>% count()
+#5,951,199
+#all_diabetes_drug_periods %>% distinct(patid) %>% count()
+#1,752,846
+
   
 
 ### Keep first instance only
 all_diabetes_1stinstance <- all_diabetes_drug_periods %>%
   filter(drug_instance==1)
 
-all_diabetes_1stinstance %>% distinct(patid) %>% count()
-# 1,752,846 as above
+#all_diabetes_1stinstance %>% distinct(patid) %>% count()
+#1,752,846 as above
 
 
 ### Exclude drug periods starting within 90 days of registration
 all_diabetes_1stinstance <- all_diabetes_1stinstance %>%
   filter(datediff(dstartdate, regstartdate)>90)
 
-all_diabetes_1stinstance %>% count()
-# 3,004,907
+#all_diabetes_1stinstance %>% count()
+#3,004,907
 
-all_diabetes_1stinstance %>% distinct(patid) %>% count()
-# 1,346,921
+#all_diabetes_1stinstance %>% distinct(patid) %>% count()
+#1,346,921
 
 
 ### Exclude drug periods starting after or on same day as death
 all_diabetes_1stinstance <- all_diabetes_1stinstance %>%
   filter(is.na(death_date) | death_date>dstartdate)
 
-all_diabetes_1stinstance %>% count()
-# 3,004,813
+#all_diabetes_1stinstance %>% count()
+#3,004,813
 
-all_diabetes_1stinstance %>% distinct(patid) %>% count()
-# 1,346,887
+#all_diabetes_1stinstance %>% distinct(patid) %>% count()
+#1,346,887
 
 
 ## Merge in biomarkers, comorbidities, eFI, non-diabetes meds, smoking status, alcohol
@@ -143,7 +145,7 @@ all_diabetes_1stinstance <- all_diabetes_1stinstance %>%
   inner_join((ckd_stages %>% select(-c(drug_class, drug_instance))), by=c("patid", "dstartdate", "drug_substance")) %>%
   inner_join((comorbidities %>% select(-c(drug_class, drug_instance))), by=c("patid", "dstartdate", "drug_substance")) %>%
   inner_join((efi %>% select(-c(drug_class, drug_instance))), by=c("patid", "dstartdate", "drug_substance")) %>%
-  analysis$cached(paste0(today, "_all_1stinstance_interim_2"), indexes=c("patid", "dstartdate", "drug_substance"))
+  analysis$cached2(paste0(today, "_all_1stinstance_interim_2"), indexes=c("patid", "dstartdate", "drug_substance"))
 
 all_diabetes_1stinstance <- all_diabetes_1stinstance %>%
   inner_join((non_diabetes_meds %>% select(-c(drug_class, drug_instance))), by=c("patid", "dstartdate", "drug_substance")) %>%
@@ -153,7 +155,7 @@ all_diabetes_1stinstance <- all_diabetes_1stinstance %>%
   mutate(hosp_admission_prev_year=ifelse(is.na(hosp_admission_prev_year) & with_hes==1, 0L,
                                          ifelse(hosp_admission_prev_year==1, 1L, NA)),
          hosp_admission_prev_year_count=ifelse(is.na(hosp_admission_prev_year_count) & with_hes==1, 0L, hosp_admission_prev_year_count)) %>%
-  analysis$cached(paste0(today, "_all_1stinstance_interim_3"), indexes=c("patid", "dstartdate", "drug_substance"))
+  analysis$cached2(paste0(today, "_all_1stinstance_interim_3"), indexes=c("patid", "dstartdate", "drug_substance"))
 
 
 ## Merge in glycaemic failure, discontinuation and adherence - both are currently by drug class (not substance) only
@@ -167,16 +169,16 @@ all_diabetes_1stinstance <- all_diabetes_1stinstance %>%
   mutate(dstartdate_age=datediff(dstartdate, dob)/365.25,
          dstartdate_dm_dur_all=datediff(dstartdate, dm_diag_date_all)/365.25,
          dstartdate_dm_dur=datediff(dstartdate, dm_diag_date)/365.25) %>%
-  analysis$cached(paste0(today, "_all_1stinstance_interim_4"), indexes=c("patid", "dstartdate", "drug_substance"))
-  
+  analysis$cached2(paste0(today, "_all_1stinstance_interim_4"), indexes=c("patid", "dstartdate", "drug_substance"))
 
 # Check counts
 
-all_diabetes_1stinstance %>% count()
-# 3,004,813
+#all_diabetes_1stinstance %>% count()
+#3,004,813
 
-all_diabetes_1stinstance %>% distinct(patid) %>% count()
-# 1,346,887
+#all_diabetes_1stinstance %>% distinct(patid) %>% count()
+#1,346,887
+  
 
 
 ############################################################################################
@@ -218,8 +220,7 @@ qscore_vars <- all_diabetes_1stinstance %>%
 
   select(patid, dstartdate, drug_substance, sex, dstartdate_age, ethnicity_qrisk2, qrisk2_smoking_cat, dm_duration_cat, bp_meds, type1, type2, cvd, ckd45, predrug_fh_premature_cvd, predrug_af, predrug_rheumatoidarthritis, prehba1c2yrs, precholhdl, presbp, prebmi, tds_2011, surv_5yr, surv_10yr) %>%
 
-  analysis$cached(paste0(today, "_all_1stinstance_interim_q1"), indexes=c("patid", "dstartdate", "drug_substance"))
-
+  analysis$cached2(paste0(today, "_all_1stinstance_interim_q1"), indexes=c("patid", "dstartdate", "drug_substance"))
 
 
 ## Calculate 5 year QDiabetes-HF and 5 year and 10 year QRISK2 scores
@@ -244,8 +245,7 @@ qscores <- qscore_vars %>%
 
   calculate_qdiabeteshf(sex=sex2, age=dstartdate_age, ethrisk=ethnicity_qrisk2, smoking=qrisk2_smoking_cat, duration=dm_duration_cat, type1=type1, cvd=cvd, renal=ckd45, af=predrug_af, hba1c=prehba1c2yrs, cholhdl=precholhdl, sbp=presbp, bmi=prebmi, town=tds_2011, surv=surv_5yr) %>%
 
-  analysis$cached(paste0(today, "_all_1stinstance_interim_q2"), indexes=c("patid", "dstartdate", "drug_substance"))
-
+  analysis$cached2(paste0(today, "_all_1stinstance_interim_q2"), indexes=c("patid", "dstartdate", "drug_substance"))
 
 
 qscores <- qscores %>%
@@ -258,8 +258,7 @@ qscores <- qscores %>%
 
   select(-qrisk2_lin_predictor) %>%
 
-  analysis$cached(paste0(today, "_all_1stinstance_interim_q3"), indexes=c("patid", "dstartdate", "drug_substance"))
-
+  analysis$cached2(paste0(today, "_all_1stinstance_interim_q3"), indexes=c("patid", "dstartdate", "drug_substance"))
 
 
 qscores <- qscores %>%
@@ -298,15 +297,14 @@ qscores <- qscores %>%
 
   select(patid, dstartdate, drug_substance, qdiabeteshf_5yr_score, qdiabeteshf_lin_predictor, qrisk2_5yr_score, qrisk2_10yr_score, qrisk2_lin_predictor) %>%
 
-  analysis$cached(paste0(today, "_all_1stinstance_interim_q4"), indexes=c("patid", "dstartdate", "drug_substance"))
-
+  analysis$cached2(paste0(today, "_all_1stinstance_interim_q4"), indexes=c("patid", "dstartdate", "drug_substance"))
 
 
 ## Join with main dataset
 
 all_diabetes_1stinstance <- all_diabetes_1stinstance %>%
   left_join(qscores, by=c("patid", "dstartdate", "drug_substance")) %>%
-  analysis$cached(paste0(today, "_all_1stinstance_interim_5"), indexes=c("patid", "dstartdate", "drug_substance"))
+  analysis$cached2(paste0(today, "_all_1stinstance_interim_5"), indexes=c("patid", "dstartdate", "drug_substance"))
 
 
 ############################################################################################
@@ -349,7 +347,7 @@ all_diabetes_1stinstance <- all_diabetes_1stinstance %>%
 #   
 #   select(patid, dstartdate, drugclass, dstartdate_age, sex, black_ethnicity, preegfr, cvd, prehba1c2yrs, INS, oha, ever_smoker, hypertension, prebmi, uacr, presbp, bp_meds, predrug_heartfailure, chd, predrug_af, current_smoker, ex_smoker, preckdstage) %>%
 #   
-#   analysis$cached(paste0(today, "_all_1stinstance_interim_ckd1"), indexes=c("patid", "dstartdate", "drugclass"))
+#   analysis$cached2(paste0(today, "_all_1stinstance_interim_ckd1"), indexes=c("patid", "dstartdate", "drugclass"))
 # 
 # 
 # 
@@ -379,7 +377,7 @@ all_diabetes_1stinstance <- all_diabetes_1stinstance %>%
 #   
 #   rename(ckdpc_egfr60_total_score_complete_acr=ckdpc_egfr60_total_score, ckdpc_egfr60_total_lin_predictor_complete_acr=ckdpc_egfr60_total_lin_predictor, ckdpc_egfr60_confirmed_score_complete_acr=ckdpc_egfr60_confirmed_score, ckdpc_egfr60_confirmed_lin_predictor_complete_acr=ckdpc_egfr60_confirmed_lin_predictor) %>%
 #   
-#   analysis$cached(paste0(today, "_all_1stinstance_interim_ckd2"), indexes=c("patid", "dstartdate", "drugclass"))
+#   analysis$cached2(paste0(today, "_all_1stinstance_interim_ckd2"), indexes=c("patid", "dstartdate", "drugclass"))
 # 
 # 
 # 
@@ -389,7 +387,7 @@ all_diabetes_1stinstance <- all_diabetes_1stinstance %>%
 #   
 #   calculate_ckdpc_egfr60_risk(age=dstartdate_age, sex=sex2, black_eth=black_ethnicity, egfr=preegfr, cvd=cvd, hba1c=prehba1c2yrs, insulin=INS, oha=oha, ever_smoker=ever_smoker, hypertension=hypertension, bmi=prebmi, acr=uacr, remote=TRUE) %>%
 #   
-#   analysis$cached(paste0(today, "_all_1stinstance_interim_ckd3"), indexes=c("patid", "dstartdate", "drugclass"))
+#   analysis$cached2(paste0(today, "_all_1stinstance_interim_ckd3"), indexes=c("patid", "dstartdate", "drugclass"))
 # 
 # 
 # 
@@ -413,7 +411,7 @@ all_diabetes_1stinstance <- all_diabetes_1stinstance %>%
 #   
 #   select(patid, dstartdate, drugclass, ckdpc_egfr60_total_score_complete_acr, ckdpc_egfr60_total_lin_predictor_complete_acr, ckdpc_egfr60_confirmed_score_complete_acr, ckdpc_egfr60_confirmed_lin_predictor_complete_acr, ckdpc_egfr60_total_score, ckdpc_egfr60_total_lin_predictor, ckdpc_egfr60_confirmed_score, ckdpc_egfr60_confirmed_lin_predictor, ckdpc_40egfr_score, ckdpc_40egfr_lin_predictor) %>%
 #   
-#   analysis$cached(paste0(today, "_all_1stinstance_interim_ckd4"), indexes=c("patid", "dstartdate", "drugclass"))
+#   analysis$cached2(paste0(today, "_all_1stinstance_interim_ckd4"), indexes=c("patid", "dstartdate", "drugclass"))
 # 
 # 
 # 
@@ -421,17 +419,19 @@ all_diabetes_1stinstance <- all_diabetes_1stinstance %>%
 # 
 # all_diabetes_1stinstance <- all_diabetes_1stinstance %>%
 #   left_join(ckdpc_scores, by=c("patid", "dstartdate", "drugclass")) %>%
-#   analysis$cached(paste0(today, "_all_diabetes_1stinstance"), indexes=c("patid", "dstartdate", "drugclass"))
+#   analysis$cached2(paste0(today, "_all_diabetes_1stinstance"), indexes=c("patid", "dstartdate", "drugclass"))
 
 
 ############################################################################################
 
 ## Filter just type 2s
 t2d_1stinstance <- all_diabetes_1stinstance %>% filter(diabetes_type=="type 2") %>%
-  analysis$cached(paste0(today, "_t2d_1stinstance"), indexes=c("patid", "dstartdate", "drug_class", "drug_substance"))
+  analysis$cached2(paste0(today, "_t2d_1stinstance"), indexes=c("patid", "dstartdate", "drug_class", "drug_substance"))
 
 ### Check unique patid count
-t2d_1stinstance %>% distinct(patid) %>% count()
+#t2d_1stinstance %>% count()
+#2,892,926
+#t2d_1stinstance %>% distinct(patid) %>% count()
 #1,269,977
 
 
@@ -445,5 +445,7 @@ t2d_all_drug_periods <- all_diabetes %>%
   filter(diabetes_type=="type 2") %>%
   select(patid) %>%
   inner_join(drug_start_stop, by="patid") %>%
-  analysis$cached(paste0(today, "_t2d_all_drug_periods"))
+  analysis$cached2(paste0(today, "_t2d_all_drug_periods"))
 
+#t2d_all_drug_periods %>% count()
+#5,539,314
