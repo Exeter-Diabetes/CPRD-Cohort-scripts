@@ -4,13 +4,13 @@
 ############################################################################################
 
 # Setup
-library(tidyverse)
-library(aurum)
-rm(list=ls())
+source("shared/00_config.R")
+source("shared/00_functions.R")
 
-cprd = CPRDData$new(cprdEnv = "diabetes-jun2024",cprdConf = "~/.aurum.yaml")
+con <- connect()
+cprd <- con$cprd
 
-analysis = cprd$analysis("at_diag")
+analysis <- an(cprd, "at_diag")
 
 
 ############################################################################################
@@ -25,25 +25,21 @@ today <- format(Sys.Date(), "%Y%m%d")
 # Get handles to pre-existing data tables
 
 ## Cohort and patient characteristics including death causes
-analysis = cprd$analysis("all")
-diabetes_cohort <- diabetes_cohort %>% analysis$cached("diabetes_cohort")
-death_causes <- death_causes %>% analysis$cached("death_causes")
-
-analysis = cprd$analysis("all_patid")
+diabetes_cohort <- an(cprd, "all")$cached2("diabetes_cohort")
+death_causes <- an(cprd, "all")$cached2("death_causes")
 
 # Deprivation
-townsend_score <- townsend_score %>% analysis$cached("townsend_score")
+townsend_score <- an(cprd, "all_patid")$cached2("townsend_score")
 
 
 ## Baseline biomarkers plus CKD stage
-analysis = cprd$analysis("at_diag")
-baseline_biomarkers <- baseline_biomarkers_bmi_extended_window %>% analysis$cached("baseline_biomarkers")
-ckd_stages <- ckd_stages %>% analysis$cached("ckd_stages")
+baseline_biomarkers <- analysis$cached2("baseline_biomarkers")
+ckd_stages <- analysis$cached2("ckd_stages")
 
-## Comorbidities (drop comorbidities that are repeated in composite comorbidities table) 
-comorbidities <- comorbidities %>% analysis$cached("comorbidities") %>%
-  select(-c(pre_index_date_earliest_non_severe_retinopathy, 
-            pre_index_date_latest_non_severe_retinopathy, 
+## Comorbidities (drop comorbidities that are repeated in composite comorbidities table)
+comorbidities <- analysis$cached2("comorbidities") %>%
+  select(-c(pre_index_date_earliest_non_severe_retinopathy,
+            pre_index_date_latest_non_severe_retinopathy,
             pre_index_date_non_severe_retinopathy,
             post_index_date_first_non_severe_retinopathy,
             pre_index_date_earliest_non_severe_neuropathy,
@@ -53,25 +49,20 @@ comorbidities <- comorbidities %>% analysis$cached("comorbidities") %>%
             ))
 
 
-## Drop comorbidities that are repeated in comorbidities table
-microvascular_complications <- microvascular_complications %>% analysis$cached("microvascular_complications_relaxed") 
+## Composite comorbidities
+microvascular_complications <- analysis$cached2("microvascular_complications_relaxed")
 
-microvascular_complications
 ## eFI
-efi <- efi %>% analysis$cached("efi")
-
-# UKPDS
-ukpds <- ukpds %>% analysis$cached("ukpds")
-
+efi <- analysis$cached2("efi")
 
 ## Non-diabetes meds
-non_diabetes_meds <- non_diabetes_meds %>% analysis$cached("non_diabetes_meds")
+non_diabetes_meds <- analysis$cached2("non_diabetes_meds")
 
 ## Smoking status
-smoking <- smoking %>% analysis$cached("smoking")
+smoking <- analysis$cached2("smoking")
 
 ## Alcohol status
-alcohol <- alcohol %>% analysis$cached("alcohol")
+alcohol <- analysis$cached2("alcohol")
 
 
 ############################################################################################
@@ -90,6 +81,5 @@ final_merge <- diabetes_cohort %>%
   left_join(alcohol, by="patid") %>%
   left_join(death_causes, by="patid") %>%
   left_join(townsend_score %>% select(-imd_decile), by = "patid") %>%
-  left_join((microvascular_complications %>% select(-index_date)), by = "patid")%>%
-  left_join(ukpds, by = "patid") %>%
-  analysis$cached(paste0("final_", today), unique_indexes="patid")
+  left_join((microvascular_complications %>% select(-index_date)), by = "patid") %>%
+  analysis$cached2(paste0("final_", today), unique_indexes="patid")

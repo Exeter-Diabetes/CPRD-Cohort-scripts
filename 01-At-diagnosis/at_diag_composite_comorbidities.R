@@ -1,31 +1,25 @@
 
+# Composite comorbidities relative to index dates (diagnosis dates): retinopathy, neuropathy and nephropathy (non-severe and severe), any microvascular complication
+# Built from the comorbidities, baseline biomarkers, CKD stages and death tables of this cohort
+
 
 # Setup
-library(tidyverse)
-library(aurum)
-rm(list=ls())
+source("shared/00_config.R")
+source("shared/00_functions.R")
 
-cprd <- CPRDData$new(cprdEnv = "diabetes-jun2024", cprdConf = "~/.aurum.yaml")
+con <- connect()
+cprd <- con$cprd
 
-###############################################################################
+analysis <- an(cprd, "at_diag")
 
-# Get index dates for patients
-analysis <- cprd$analysis("all")
-diabetes_cohort <- diabetes_cohort %>% analysis$cached("diabetes_cohort")
-
-index_dates <- diabetes_cohort %>%
-  filter(!is.na(dm_diag_date)) %>%
-  select(patid, index_date = dm_diag_date)
-
+# Get index dates
+diabetes_cohort <- an(cprd, "all")$cached2("diabetes_cohort")
+index_dates <- analysis$cached2("index_dates")
 
 # Load comorbidities
-analysis <- cprd$analysis("at_diag")
-comorbidities <- comorbidities %>% analysis$cached("comorbidities")
+comorbidities <- analysis$cached2("comorbidities")
 
 ###############################################################################
-
-
-################################################################################
 
 # Retinopathy
 
@@ -160,9 +154,9 @@ retinopathy_severity <- retinopathy_severity %>%
   )
 
 
-analysis <- cprd$analysis("at_diag")
+analysis <- an(cprd, "at_diag")
 retinopathy_severity <- retinopathy_severity %>%
-  analysis$cached("retinopathy_severity_relaxed", unique_indexes="patid")
+  analysis$cached2("retinopathy_severity_relaxed", unique_indexes="patid")
 
 
 ###############################################################################
@@ -378,9 +372,9 @@ neuropathy_severity <- neuropathy_severity %>%
 
 
 
-analysis <- cprd$analysis("at_diag")
+analysis <- an(cprd, "at_diag")
 neuropathy_severity <- neuropathy_severity %>%
-  analysis$cached("neuropathy_severity_relaxed", unique_indexes = "patid")
+  analysis$cached2("neuropathy_severity_relaxed", unique_indexes = "patid")
 
 
 
@@ -389,13 +383,13 @@ neuropathy_severity <- neuropathy_severity %>%
 # Nephropathy
 
 # Kidney failure death primary cause
-analysis <- cprd$analysis("all")
-death_kf_primary <- death_kf_primary %>% analysis$cached("death_kf_primary")
+analysis <- an(cprd, "all")
+death_kf_primary <- analysis$cached2("death_kf_primary")
 
 # egfr40 decline, ACR_confirmed, and CKD stages
-analysis <- cprd$analysis("at_diag")
-baseline_biomarkers <- baseline_biomarkers %>% analysis$cached("baseline_biomarkers") 
-ckd_stages <- ckd_stages %>% analysis$cached("ckd_stages")  
+analysis <- an(cprd, "at_diag")
+baseline_biomarkers <- analysis$cached2("baseline_biomarkers") 
+ckd_stages <- analysis$cached2("ckd_stages")  
 
 
 # Join ckd stages, ACR and eGFR variables with index dates
@@ -544,11 +538,11 @@ severe_nephropathy <- nephropathy_flags %>%
 
 
 
-analysis <- cprd$analysis("at_diag")
+analysis <- an(cprd, "at_diag")
 
 nephropathy_severity <- non_severe_nephropathy %>%
   left_join(severe_nephropathy, by = "patid") %>%
-  analysis$cached("nephropathy_severity", unique_indexes="patid")
+  analysis$cached2("nephropathy_severity", unique_indexes="patid")
 
 ###############################################################################
 
@@ -621,163 +615,7 @@ mutate(
 
 
 microvascular_complications <- microvascular_complications %>%
-  analysis$cached("microvascular_complications_relaxed", unique_indexes = "patid")
+  analysis$cached2("microvascular_complications_relaxed", unique_indexes = "patid")
 
 
-
-
-###############################################################################
-# UKPDS composite 
-###############################################################################
-
-# Severe diabetes-related complications (compostie outcome) defined according to recent UK Prospective Diabetes Study # (UKPDS) criteria: sudden death; death due to hyperglycaemia or hypoglycaemia; fatal or non-fatal myocardial 
-# infarction, angina, heart failure, stroke, or kidney failure; death from peripheral vascular disease; amputation;
-# and severe retinopathy (vitreous haemorrhage or retinal photocoagulation). Events were identified using HES and 
-# death registry data (primary cause only), with additional capture of kidney failure from primary care codes. 
-
-
-
-analysis <- cprd$analysis("all")
-death_causes <- death_causes %>% analysis$cached("death_causes")
-
-ukpds <- index_dates %>%
-  left_join(diabetes_cohort %>% select(patid, death_date), by = "patid") %>%
-  left_join(
-    death_causes %>% select(
-      patid,
-      cv_death_primary_cause,
-      pvd_death_primary_cause,
-      sudden_death_primary_cause,
-      hyperglycaemia_death_primary_cause,
-      hypoglycaemia_death_primary_cause,
-      hf_death_primary_cause,
-      kf_death_primary_cause
-    ),
-    by = "patid"
-  ) %>%
-  left_join(
-    comorbidities %>% select(
-      patid, index_date,
-      
-      # UKPDS cardiovascular events
-      pre_index_date_earliest_primary_incident_mi,
-      pre_index_date_latest_primary_incident_mi,
-      post_index_date_first_primary_incident_mi,
-      
-      pre_index_date_earliest_primary_hhf,
-      pre_index_date_latest_primary_hhf,
-      post_index_date_first_primary_hhf,
-      
-      pre_index_date_earliest_primary_incident_stroke,
-      pre_index_date_latest_primary_incident_stroke,
-      post_index_date_first_primary_incident_stroke,
-      
-      # Renal
-      pre_index_date_earliest_ckd5_code,
-      pre_index_date_latest_ckd5_code,
-      post_index_date_first_ckd5_code,
-      
-      # Amputation
-      pre_index_date_earliest_amputation,
-      pre_index_date_latest_amputation,
-      post_index_date_first_amputation,
-      
-      # Eye (UKPDS-specific)
-      pre_index_date_earliest_vitreoushemorrhage,
-      pre_index_date_latest_vitreoushemorrhage,
-      post_index_date_first_vitreoushemorrhage,
-      
-      pre_index_date_earliest_ukpds_photocoagulation,
-      pre_index_date_latest_ukpds_photocoagulation,
-      post_index_date_first_ukpds_photocoagulation
-    ),
-    by = c("patid", "index_date")
-  ) %>%
-  mutate(
-    # ---------------- post-index primary-cause death dates ----------------
-    post_cv_death_primary_cause_date =
-      if_else(cv_death_primary_cause == 1L & death_date > index_date, death_date, as.Date(NA)),
-    post_pvd_death_primary_cause_date =
-      if_else(pvd_death_primary_cause == 1L & death_date > index_date, death_date, as.Date(NA)),
-    post_sudden_death_primary_cause_date =
-      if_else(sudden_death_primary_cause == 1L & death_date > index_date, death_date, as.Date(NA)),
-    post_hyperglycaemia_death_primary_cause_date =
-      if_else(hyperglycaemia_death_primary_cause == 1L & death_date > index_date, death_date, as.Date(NA)),
-    post_hypoglycaemia_death_primary_cause_date =
-      if_else(hypoglycaemia_death_primary_cause == 1L & death_date > index_date, death_date, as.Date(NA)),
-    post_hf_death_primary_cause_date =
-      if_else(hf_death_primary_cause == 1L & death_date > index_date, death_date, as.Date(NA)),
-    post_kf_death_primary_cause_date =
-      if_else(kf_death_primary_cause == 1L & death_date > index_date, death_date, as.Date(NA)),
-    
-    # ---------------- PRE UKPDS ----------------
-    pre_index_date_earliest_ukpds = pmin(
-      coalesce(pre_index_date_earliest_primary_incident_mi, as.Date("2050-01-01")),
-      coalesce(pre_index_date_earliest_primary_hhf,         as.Date("2050-01-01")),
-      coalesce(pre_index_date_earliest_primary_incident_stroke, as.Date("2050-01-01")),
-      coalesce(pre_index_date_earliest_ckd5_code,            as.Date("2050-01-01")),
-      coalesce(pre_index_date_earliest_amputation,           as.Date("2050-01-01")),
-      coalesce(pre_index_date_earliest_vitreoushemorrhage,   as.Date("2050-01-01")),
-      coalesce(pre_index_date_earliest_ukpds_photocoagulation, as.Date("2050-01-01")),
-      na.rm = TRUE
-    ),
-    
-    pre_index_date_latest_ukpds = pmax(
-      coalesce(pre_index_date_latest_primary_incident_mi, as.Date("1900-01-01")),
-      coalesce(pre_index_date_latest_primary_hhf,         as.Date("1900-01-01")),
-      coalesce(pre_index_date_latest_primary_incident_stroke, as.Date("1900-01-01")),
-      coalesce(pre_index_date_latest_ckd5_code,            as.Date("1900-01-01")),
-      coalesce(pre_index_date_latest_amputation,           as.Date("1900-01-01")),
-      coalesce(pre_index_date_latest_vitreoushemorrhage,   as.Date("1900-01-01")),
-      coalesce(pre_index_date_latest_ukpds_photocoagulation, as.Date("1900-01-01")),
-      na.rm = TRUE
-    ),
-    
-    pre_index_date_earliest_ukpds =
-      if_else(pre_index_date_earliest_ukpds == as.Date("2050-01-01"),
-              as.Date(NA), pre_index_date_earliest_ukpds),
-    pre_index_date_latest_ukpds =
-      if_else(pre_index_date_latest_ukpds == as.Date("1900-01-01"),
-              as.Date(NA), pre_index_date_latest_ukpds),
-    
-    pre_index_date_ukpds = as.integer(!is.na(pre_index_date_earliest_ukpds)),
-    
-    # ---------------- POST UKPDS ----------------
-    post_index_date_first_ukpds = pmin(
-      coalesce(post_index_date_first_primary_incident_mi, as.Date("2050-01-01")),
-      coalesce(post_index_date_first_primary_hhf,         as.Date("2050-01-01")),
-      coalesce(post_index_date_first_primary_incident_stroke, as.Date("2050-01-01")),
-      coalesce(post_index_date_first_ckd5_code,            as.Date("2050-01-01")),
-      coalesce(post_index_date_first_amputation,           as.Date("2050-01-01")),
-      coalesce(post_index_date_first_vitreoushemorrhage,   as.Date("2050-01-01")),
-      coalesce(post_index_date_first_ukpds_photocoagulation, as.Date("2050-01-01")),
-      coalesce(post_cv_death_primary_cause_date,            as.Date("2050-01-01")),
-      coalesce(post_pvd_death_primary_cause_date,           as.Date("2050-01-01")),
-      coalesce(post_sudden_death_primary_cause_date,        as.Date("2050-01-01")),
-      coalesce(post_hyperglycaemia_death_primary_cause_date,as.Date("2050-01-01")),
-      coalesce(post_hypoglycaemia_death_primary_cause_date, as.Date("2050-01-01")),
-      coalesce(post_hf_death_primary_cause_date,            as.Date("2050-01-01")),
-      coalesce(post_kf_death_primary_cause_date,            as.Date("2050-01-01")),
-      na.rm = TRUE
-    ),
-    
-    post_index_date_first_ukpds =
-      if_else(post_index_date_first_ukpds == as.Date("2050-01-01"),
-              as.Date(NA), post_index_date_first_ukpds),
-    
-    post_index_date_ukpds = as.integer(!is.na(post_index_date_first_ukpds))
-  ) %>%
-  select(
-    patid,
-    pre_index_date_earliest_ukpds,
-    pre_index_date_latest_ukpds,
-    pre_index_date_ukpds,
-    post_index_date_first_ukpds,
-    post_index_date_ukpds
-  )
-
-
-
-analysis <- cprd$analysis("at_diag")
-ukpds <- ukpds %>%
-  analysis$cached("ukpds", unique_indexes = "patid")
+# The UKPDS composite is not made for this cohort
