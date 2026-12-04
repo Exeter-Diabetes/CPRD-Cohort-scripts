@@ -42,6 +42,9 @@ win <- list(
 
 cohorts <- c("at_diag", "3yr", "prev", "mm")
 
+# Comorbidity items: fh_diabetes includes sibling, child, parents; fh_premature_cvd is family history of premature CVD (for QRISK2);
+# ihd is ischaemic heart disease; pad is peripheral arterial disease; revasc is revascularisation procedure; tia is transient ischaemic attack
+
 master <- list(
   biomarkers = c("weight", "height", "bmi", "fastingglucose", "hdl", "triglyceride", "creatinine_blood", "ldl", "alt", "ast",
                  "totalcholesterol", "dbp", "sbp", "acr", "albumin_blood", "bilirubin", "haematocrit", "haemoglobin", "pcr",
@@ -130,6 +133,7 @@ parity <- list(
   ),
   mm = list(
     biomarkers = master$biomarkers,
+    # neuropathy, retinopathy and vitreoushemorrhage left out: codes removed from code list 05/02/2026
     comorbidities = c("af", "angina", "anxiety_disorders", "asthma", "bph", "bronchiectasis", "ckd5_code", "cld", "copd",
                       "cysticfibrosis", "dementia", "diabeticnephropathy", "dka", "falls", "fh_diabetes", "fh_premature_cvd",
                       "frailty_simple", "haem_cancer", "heartfailure", "hosp_cause_majoramputation", "hosp_cause_minoramputation",

@@ -188,6 +188,10 @@ clean_events <- function(raw, valid, date_col = "obsdate", code_col = NULL) {
 # Clean one biomarker (MM 02:87-146 rules; HbA1c as all_diabetes_cohort.R:161-172): value and unit limits, same-day mean, valid dates
 clean_biomarker <- function(raw, b, valid, rules = biomarker_rules) {
   rule <- if (b %in% names(rules)) rules[[b]] else "standard"
+  # Eosinophils only: remove values >20
+  # Haematocrit only: convert all to proportion by dividing those >1 by 100
+  # Haemoglobin only: convert all to g/L (some in g/dL) by multiplying values <30 by 10
+  # HbA1c only: remove before 1990, and convert all values to mmol/mol (assume in % and convert if <=20: https://github.com/Exeter-Diabetes/CPRD-Codelists#hba1c)
   if (rule == "eosinophils") {
     raw_data <- raw %>% mutate(testvalue = ifelse(testvalue > 20, NA, testvalue)) %>% filter(!is.na(testvalue))
   } else if (rule == "haematocrit") {
@@ -200,6 +204,11 @@ clean_biomarker <- function(raw, b, valid, rules = biomarker_rules) {
     raw_data <- raw
   }
 
+  # Urine albumin and creatinine: can't determine acceptable value limits as huge range in urine depending on how concentrated it is
+  # Similarly, can't keep those with missing unit codes as might be mg/g (albumin) or mmol/umol (creatinine) and can't tell from value
+  # Urine albumin: 66% of readings have unit code 183=mg/L; keep these. Remainder are missing or <1%
+  # Urine creatinine: 85% of readings have unit codes 218=mmol/L and 8% 285=umol/L; keep these and convert umol/L to mmol/L. Rest are missing or <1%
+  # Combine to get ACR and then clean values (clean_acr_separate)
   if (rule == "eosinophils") {
     data <- raw_data
   } else if (rule == "albumin_urine") {
@@ -265,6 +274,7 @@ closest_value <- function(clean, idx, entry, b = NULL, extra = NULL) {
     terms <- c(sprintf("ifelse(is.na(timetoaddrem_class), %s, timetoaddrem_class)", e$cap),
                sprintf("ifelse(is.na(timetochange_class), %s, timetochange_class+91)", e$cap),
                gsub("CAP", e$cap, e$extra_terms, fixed = TRUE), as.character(e$cap))
+    # pmin gets translated to SQL LEAST which doesn't like missing values (missing times are replaced by the cap above)
     maxtime <- parse_expr(sprintf("pmin(%s, na.rm=TRUE)", paste(terms, collapse = ", ")))
     d <- d %>%
       mutate(!!mn := !!sql_date_add(ix, e$min_days),
@@ -279,6 +289,8 @@ closest_value <- function(clean, idx, entry, b = NULL, extra = NULL) {
     d <- d %>% mutate(absdiff = abs(!!e$target - !!sym(dn)), na_value = is.na(testvalue))
   }
 
+  # Closest value: if several values are equally close, the first when ordered by value (highest for eGFR) then the date difference (tie_diff)
+  # Rows with missing values are ordered after those with values, but rows with missing values still count for the closest time (no value if all rows at that time are missing)
   ord <- c("absdiff", "na_value", if (!is.null(b) && b %in% e$desc_for) "desc(testvalue)" else "testvalue", if (e$tie_diff) dn)
   d <- d %>% group_by(!!!syms(keys)) %>% dbplyr::window_order(!!!parse_exprs(ord)) %>% filter(row_number() == 1)
   if (e$drop_null) d <- d %>% filter(!is.na(testvalue))
@@ -302,12 +314,13 @@ bmi_fill_pick <- function(clean, idx) {
     mutate(
       date_diff = datediff(date, index_date),
       priority = case_when(
-        date_diff >= 0   & date_diff <= !!win$bmi_fill_after     ~ 1L,
-        date_diff <  0   & date_diff >= !!(-win$bmi_fill_before) ~ 2L,
+        date_diff >= 0   & date_diff <= !!win$bmi_fill_after     ~ 1L,  # within 1 year after index
+        date_diff <  0   & date_diff >= !!(-win$bmi_fill_before) ~ 2L,  # within 5 years before index
         TRUE                                                     ~ 3L
       ),
       abs_date_diff = abs(date_diff)
     ) %>%
+    # keep only within 1y post or 5y pre
     filter(priority < 3L) %>%
     group_by(patid) %>%
     slice_min(order_by = priority, with_ties = TRUE) %>%
@@ -415,12 +428,16 @@ smoking_status <- function(clean, idx, base, keys = "patid", out_keys = keys, in
 
   pre <- pre_index(clean, idx, keys, upper = leeway, index_col = index_col) %>% ca("merge")
 
+  # Find if ever previously an active smoker
   smoker_ever <- pre %>%
     filter(smoking_cat == "Active smoker") %>%
     distinct(!!!syms(keys)) %>%
     mutate(smoked_ever_flag = 1L)
 
-  # most recent code (if both non- and ex-smoker use ex-smoker; conflicting active / non or ex: missing)
+  # Find most recent code (ignore testvalue)
+  # If both non- and ex-smoker, use ex-smoker
+  # If conflicting categories (non- and active- / ex- and active-), treat as missing
+  # Next recorded code (rank 2): to use for those with conflicting categories on most recent date
   recent <- function(rank, name) {
     pre %>%
       latest_rows(keys, rank, "smoking_cat") %>%
@@ -435,6 +452,7 @@ smoking_status <- function(clean, idx, base, keys = "patid", out_keys = keys, in
   most_recent_code <- recent(1, "most_recent_code") %>% ca("interim_1")
   next_most_recent_code <- recent(2, "next_most_recent_code") %>% ca("interim_2")
 
+  # Pull together
   smoking_cat <- base %>%
     select(all_of(keys)) %>%
     left_join(smoker_ever, by = keys) %>%
@@ -446,6 +464,7 @@ smoking_status <- function(clean, idx, base, keys = "patid", out_keys = keys, in
     ca("interim_3")
 
   # QRISK2: codes within 5 years on the most recent date; testvalue used only with a valid unit
+  # Only keep codes within 5 years, keep those on most recent date, and convert to QRISK2 categories using testvalues (only use testvalues if valid numunitid)
   qrisk2 <- pre %>%
     filter(datediff(!!ix, date) <= !!qrisk2_days) %>%
     group_by(!!!syms(keys)) %>%
@@ -456,7 +475,8 @@ smoking_status <- function(clean, idx, base, keys = "patid", out_keys = keys, in
                                           ifelse(testvalue < 20, 3L, 4L)))) %>%
     ca("interim_4")
 
-  # if both non- and ex-smoker use ex-smoker; conflicting categories: minimum
+  # If both non- and ex-smoker, use ex-smoker
+  # If conflicting categories (non- and active- / ex- and active-), use minimum
   qrisk2_smoking_cat <- qrisk2 %>%
     mutate(fill = TRUE, qrisk2_smoking_cat = paste0("cat_", qrisk2_smoking)) %>%
     distinct(!!!syms(keys), qrisk2_smoking_cat, fill) %>%
@@ -469,6 +489,7 @@ smoking_status <- function(clean, idx, base, keys = "patid", out_keys = keys, in
     select(all_of(keys), qrisk2_smoking_cat) %>%
     ca("interim_5")
 
+  # Join results of our algorithm and QRISK2 algorithm and add uncoded version of QRISK2 category
   base %>%
     select(all_of(out_keys)) %>%
     left_join(smoking_cat, by = keys) %>%
@@ -485,12 +506,14 @@ alcohol_status <- function(clean, idx, base, keys = "patid", out_keys = keys, in
 
   pre <- pre_index(clean, idx, keys, upper = leeway, index_col = index_col) %>% ca("merge")
 
+  # Find if ever previously a 'harmful' drinker (category 3)
   harmful_drinker_ever <- pre %>%
     filter(alcohol_cat == "AlcoholConsumptionLevel3") %>%
     distinct(!!!syms(keys)) %>%
     mutate(harmful_drinker_ever = 1L)
 
-  # most recent code; if different categories on the same day use the highest
+  # Find most recent code
+  # If different categories on same day, use highest
   most_recent_code <- pre %>%
     distinct(!!!syms(keys), date, alcohol_cat) %>%
     mutate(alcohol_cat_numeric = ifelse(alcohol_cat == "AlcoholConsumptionLevel0", 0L,
@@ -504,6 +527,7 @@ alcohol_status <- function(clean, idx, base, keys = "patid", out_keys = keys, in
     select(-date) %>%
     ca("interim_1")
 
+  # Pull together
   base %>%
     distinct(!!!syms(out_keys)) %>%
     left_join(harmful_drinker_ever, by = keys) %>%
@@ -629,11 +653,14 @@ ckd_stage_at_index <- function(stages, base, index = "index_date", style = "ad",
 }
 
 # eFI deficit flags: diabetes and polypharmacy set to 1 (at_diag_efi.R:182-185, MM 05:190-192); prefix "pre_index_date_" or "predrug_"
+# Patients with no efi_diabetes code before the index date have diabetes medication records and QOF diabetes codes: fill all diabetes occurrences with 1
+# Fill all polypharmacy with 1 (assume every patient is on 5 or more medications for now)
 efi_set_ones <- function(flags, prefix) {
   flags %>% mutate(!!paste0(prefix, "efi_diabetes") := 1L, !!paste0(prefix, "efi_polypharmacy") := 1L)
 }
 
 # eFI score: sum of the deficit flags / n and category (at_diag_efi.R:194-209, MM 05:201-217)
+# Categories: fit < 0.12, mild 0.12 to < 0.24, moderate 0.24 to < 0.36, severe >= 0.36
 # vars = deficit short names (flag columns prefix + name)
 efi_score <- function(flags, vars, prefix, n = win$efi_n) {
   sql_adding_expr <- paste(paste0(prefix, vars), collapse = " + ")
