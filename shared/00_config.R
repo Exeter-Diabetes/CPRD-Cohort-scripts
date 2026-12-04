@@ -231,7 +231,7 @@ cv_base <- list(form = "closest", keys = "patid", index_col = "index_date", diff
 cv_mk <- function(...) { x <- list(...); e <- cv_base; for (n in names(x)) e[n] <- list(x[[n]]); e }
 
 cv_entries <- list(
-  # at_diag, 3yr, Prevalent (index = constant date, no join)
+  # at_diag, 3yr, Prevalent (index table with one index_date per patient)
   ad_base = cv_mk(),
   ad_hba1c = cv_mk(lower = win$hba1c[["lower"]], upper = win$hba1c[["upper"]], desc_for = NULL),
   ad_bmi_fill = cv_mk(form = "bmi_fill"),

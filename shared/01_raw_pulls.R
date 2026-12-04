@@ -74,6 +74,10 @@ for (b in unique(unlist(lapply(cohorts, function(co) setdiff(items_for(co, "biom
 }
 
 # Smoking and alcohol codes
+## Smoking: codes must be in both the smoking and qrisk2_smoking lists
+#codes$smoking %>% count()          #198
+#codes$qrisk2_smoking %>% count()   #198
+#codes$smoking %>% inner_join(codes$qrisk2_smoking, by="medcodeid") %>% count()  #198
 specs <- c(specs, list(
   spec("raw_smoking_medcodes", function(x) x$cprd$tables$observation %>% inner_join(x$codes$smoking, by = "medcodeid") %>% inner_join(x$codes$qrisk2_smoking, by = "medcodeid"),
        raw_indexes$gp, "gp", "smoking"),

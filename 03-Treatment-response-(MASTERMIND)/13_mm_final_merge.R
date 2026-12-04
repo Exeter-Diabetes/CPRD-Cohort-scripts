@@ -30,7 +30,7 @@ analysis <- an(cprd, "mm")
 
 # Date for table names: fill in the run date, keep the same date when restarting a run
 
-today <- "YYYYMMDD"
+today <- "20261204"
 #today <- format(Sys.Date(), "%Y%m%d")
 
 
