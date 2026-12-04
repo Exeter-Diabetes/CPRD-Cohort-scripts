@@ -30,7 +30,7 @@ NULL counts below 10, or within 10 of the row count, are shown as `<10` or `all 
 ## Conventions and quirks
 
 - Eligibility for linkage does not mean a patient has HES records: eligible patients without records have not been to hospital (Linkage Source Data Documentation). Every patid in `hes_patient`, `hes_diagnosis_epi` and `ons_death` is in this table; 188,960 patids here have no `hes_patient` row (`COUNT(*)` on the server, 2026-12-04).
-- The scripts also hold the HES end date as a constant (`hes_end` in the shared config).
+- The scripts read the HES end date from this table.
 
 ## Differences from the public specification and the aurum package
 
