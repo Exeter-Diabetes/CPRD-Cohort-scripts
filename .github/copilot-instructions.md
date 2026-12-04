@@ -13,6 +13,23 @@ Scripts that are shared across all cohorts live in the root directory. Cohort-sp
 
 ---
 
+## Where to Find Information
+
+Open these when a task needs them:
+
+| Topic | Where |
+|-------|-------|
+| Raw CPRD Aurum, HES, ONS and lookup tables: columns, types, keys, joins, known quirks | [`details/data_specification/README.md`](../details/data_specification/README.md), then the table file under `details/data_specification/tables/` |
+| The codelist table (`code_sets`) | [`details/data_specification/code_sets.md`](../details/data_specification/code_sets.md) |
+| How the diabetes extract was defined (medcode list, Define log) | [`details/extract_details/`](../details/extract_details/) |
+| Cohort variables and their definitions | The README in each cohort folder |
+| Codelists and algorithms (ethnicity, diagnosis date, diabetes type) | [CPRD-Codelists](https://github.com/Exeter-Diabetes/CPRD-Codelists) |
+| `cprd$analysis()`, `cached()`, table definitions | [aurum package](https://github.com/Exeter-Diabetes/CPRD-analysis-package) |
+| Biomarker cleaning limits and units | [EHRBiomarkr](https://github.com/Exeter-Diabetes/EHRBiomarkr) |
+| Coding rules for this repo | This file |
+
+---
+
 ## Architecture & Data Flow
 
 1. **Root scripts** (`all_diabetes_cohort.R`, `all_patid_ethnicity.R`, `all_patid_ckd_stages.R`, `all_patid_death_causes.R`) produce patient-level MySQL tables that are shared across cohorts.
@@ -182,6 +199,15 @@ Because all queries are translated from R to MySQL via `dbplyr`, several standar
 | `median()` | not supported; use `percentile_cont` via raw SQL if needed |
 | `slice()` | not supported; use `filter(row_number() == 1)` with `window_order` |
 | `first()` in `summarise()` | not supported in a remote `summarise()` context; if the column is constant within the group use `min()` or `max()`; if you need the first of a varying column, pre-sort with `window_order()` then `filter(row_number() == 1)` in a `mutate()` step before summarising |
+
+MySQL behaviour (MySQL 8.0) the scripts rely on:
+- `datediff(a, b)` gives the days from `b` to `a` (`a - b`).
+- `DATE_ADD(x, INTERVAL n DAY|MONTH|YEAR)` is written as raw SQL through `sql()`.
+- ICD-10 and OPCS-4 codes are matched to codelists by prefix with `LIKE CONCAT(code, '%')`.
+- `pmin()` / `pmax()` translate to `LEAST()` / `GREATEST()`, which return NULL when any argument is NULL (unlike R with `na.rm = TRUE`).
+- NULL sorts first in ascending order.
+- Tables use collation `latin1_general_ci`, so text comparisons ignore case.
+- Raw tables use the MyISAM engine (no transactions).
 
 When pulling data into R with `collect()`, `patid` and similar large integer fields may arrive as `integer64`, which causes errors in many R functions. Convert with:
 ```r
