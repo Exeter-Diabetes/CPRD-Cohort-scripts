@@ -23,6 +23,11 @@ raw_handle <- function(cprd, name) {
   if (a$tableExists(paste0(a$name, "_", name))) a$cached2(name) else an(cprd, "all_patid", raw = TRUE)$cached2(name)
 }
 
+## Check codelists are identical
+#con$codes$smoking %>% count()          #198
+#con$codes$qrisk2_smoking %>% count()   #198
+#con$codes$smoking %>% inner_join(con$codes$qrisk2_smoking, by="medcodeid") %>% count()  #198
+
 raw_smoking_medcodes <- raw_handle(cprd, "raw_smoking_medcodes")
 raw_alcohol_medcodes <- raw_handle(cprd, "raw_alcohol_medcodes")
 
