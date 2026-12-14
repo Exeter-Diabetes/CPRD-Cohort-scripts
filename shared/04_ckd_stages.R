@@ -186,7 +186,7 @@ ckd_stages_from_algorithm <- ckd_stages_from_algorithm %>%
   analysis$cached2("ckd_stages_from_algorithm_interim_5",indexes="patid")
 
 ckd_stages_from_algorithm %>% count()
-#6,123,490
+#6,129,941
 
 
 

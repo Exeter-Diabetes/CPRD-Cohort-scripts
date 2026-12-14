@@ -32,7 +32,7 @@ drugsubstances <- drug_substances
 # Reshape all_scripts_long wide by drug class and drug substance - so 1 row per patid/date
 
 all_scripts_class_wide <- all_scripts_long %>%
-  pivot_wider(c(patid, date, numstart_class, numstop_class),
+  pivot_wider(id_cols=c(patid, date, numstart_class, numstop_class),
               names_from=drug_class,
               values_from=c(dstart_class, dstop_class),
               values_fill=list(dstart_class=FALSE, dstop_class=FALSE)) %>%
@@ -42,7 +42,7 @@ all_scripts_class_wide <- all_scripts_long %>%
 #155,411,996
 
 all_scripts_substance_wide <- all_scripts_long %>%
-  pivot_wider(c(patid, date, numstart_substance, numstop_substance),
+  pivot_wider(id_cols=c(patid, date, numstart_substance, numstop_substance),
               names_from=drug_substance,
               values_from=c(dstart_substance, dstop_substance),
               values_fill=list(dstart_substance=FALSE, dstop_substance=FALSE)) %>%

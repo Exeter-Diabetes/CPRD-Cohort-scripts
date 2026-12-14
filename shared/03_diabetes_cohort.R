@@ -370,6 +370,9 @@ current_oha <- clean_oha %>%
 
 # Calculate diabetes type when include and exclude diabetes medcodes in year of birth (yob)
 
+# MySQL 8.0.46 with derived_merge=on returns NULL for IS NULL tests on constant columns from the right side of a LEFT JOIN (non_T1T2_ids diabetes_type="other"); off for the type and final cohort tables only, as off rounds materialised decimal divisions (e.g. age in 04 eGFR)
+DBI::dbExecute(cprd$.con, "SET SESSION optimizer_switch='derived_merge=off'")
+
 diabetes_type_prelim <- diabetes_cohort_ids %>%
   left_join(non_T1T2_ids, by="patid") %>%
   left_join(has_insulin, by="patid") %>%
@@ -510,6 +513,8 @@ diabetes_cohort <- diabetes_type_final %>%
   select(patid, gender, dob, pracid, prac_region=region, ethnicity_5cat, ethnicity_16cat, ethnicity_qrisk2, imd_decile, has_insulin, type1_code_count, type2_code_count, raw_dm_diag_dmcodedate, raw_dm_diag_date_all, dm_diag_dmcodedate, dm_diag_hba1cdate, dm_diag_ohadate, dm_diag_insdate, dm_diag_date_all, dm_diag_date, dm_diag_codetype, dm_diag_age_all, dm_diag_age, dm_diag_before_reg, ins_in_1_year, current_oha, diabetes_type, regstartdate, gp_end_date, death_date=reg_date_of_death, with_hes, hes_end_date, index_date_3yr, usualgpstaffid, usualgp_jobcat) %>%
   
   analysis$cached2("diabetes_cohort", unique_indexes="patid")
+
+DBI::dbExecute(cprd$.con, "SET SESSION optimizer_switch='derived_merge=on'")
 
 diabetes_cohort %>% count() # 2081032
 diabetes_cohort %>% filter(diabetes_type == "type 2") %>% count() # 1916902

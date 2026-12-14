@@ -180,7 +180,7 @@ do_raw <- function(s, ctx) {
     raw <- tryCatch({ out$status <- "built"; an_r$cached2(s$make(ctx), bare, indexes = as.list(s$indexes), engine = "MyISAM") },
                     error = function(e) { out$status <<- paste("build-failed:", conditionMessage(e)); NULL })
   }
-  if (is.null(raw) || s$kind == "none") return(out)
+  if (is.null(raw) || s$kind == "none" || !check_raw_codes) return(out)
 
   cols <- colnames(raw)
   raw_col <- switch(s$kind, gp = "medcodeid", prod = "prodcodeid", icd10 = "icd10", opcs4 = if ("opcs4" %in% cols) "opcs4" else "OPCS")
@@ -195,15 +195,28 @@ do_raw <- function(s, ctx) {
   missing <- l %>% anti_join(r, by = setNames(raw_col, list_col))
   out$list_not_in_raw <- missing %>% count() %>% pull(n)
 
-  # codes added to the list since the pull: count source rows that exist for them
-  if (out$list_not_in_raw > 0) {
+  # codes added to the list since the pull: count source rows that exist for them (0 for a table built in this run from the current list)
+  if (out$list_not_in_raw > 0 && !grepl("^built", out$status)) {
+    # gp / prod: the missing codes (codelist only) are read first and looked up through the code index of the source table
+    in_codes <- function(col) {
+      v <- missing %>% transmute(code = as.character(!!sym(col))) %>% pull(code)
+      if (all(grepl("^[0-9]+$", v))) sql(paste0(col, " IN (", paste(v, collapse = ","), ")")) else NULL
+    }
     src <- switch(s$kind,
-      gp = ctx$cprd$tables$observation %>% semi_join(missing, by = "medcodeid"),
-      prod = ctx$cprd$tables$drugIssue %>% semi_join(missing, by = "prodcodeid"),
-      icd10 = ctx$cprd$tables$hesDiagnosisEpi %>% inner_join(code_variants(missing, "icd10"), sql_on = "LHS.ICD LIKE CONCAT(code_match,'%')"),
-      opcs4 = if (s$opcs_rule == "prefix") ctx$cprd$tables$hesProceduresEpi %>% inner_join(code_variants(missing, "opcs4"), sql_on = "LHS.OPCS LIKE CONCAT(code_match,'%')")
-              else ctx$cprd$tables$hesProceduresEpi %>% semi_join(missing, by = c("OPCS" = "opcs4")))
-    out$added_code_rows <- src %>% count() %>% pull(n)
+      gp = { w <- in_codes("medcodeid"); if (is.null(w)) ctx$cprd$tables$observation %>% semi_join(missing, by = "medcodeid") else ctx$cprd$tables$observation %>% filter(!!w) },
+      prod = { w <- in_codes("prodcodeid"); if (is.null(w)) ctx$cprd$tables$drugIssue %>% semi_join(missing, by = "prodcodeid") else ctx$cprd$tables$drugIssue %>% filter(!!w) },
+      icd10 = NULL,
+      opcs4 = if (s$opcs_rule == "prefix") NULL else ctx$cprd$tables$hesProceduresEpi %>% semi_join(missing, by = c("OPCS" = "opcs4")))
+    # icd10 / opcs4 prefix: same count as joining on LIKE CONCAT(code_match,'%'), one indexed LIKE per pattern (each pattern counted as often as it occurs)
+    if (is.null(src)) {
+      tb <- if (s$kind == "icd10") ctx$cprd$tables$hesDiagnosisEpi else ctx$cprd$tables$hesProceduresEpi
+      col <- if (s$kind == "icd10") "ICD" else "OPCS"
+      pats <- code_variants(missing, s$kind) %>% pull(code_match)
+      stopifnot(all(grepl("^[A-Z0-9.]+$", pats)))
+      up <- unique(pats)
+      n_per <- vapply(up, function(m) as.numeric(tb %>% filter(!!sql(paste0(col, " LIKE '", m, "%'"))) %>% count() %>% pull(n)), 0)
+      out$added_code_rows <- sum(n_per[match(pats, up)])
+    } else out$added_code_rows <- src %>% count() %>% pull(n)
   } else out$added_code_rows <- 0
   out$flagged <- out$raw_not_in_list > 0 || out$added_code_rows > 0 || (s$kind == "opcs4" && out$opcs_rule_seen != s$opcs_rule)
   if (out$flagged) out$status <- paste0(out$status, ", flagged")

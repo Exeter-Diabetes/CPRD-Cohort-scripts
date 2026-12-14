@@ -137,7 +137,7 @@ all_scripts_long <- all_scripts_long %>%
 drug_class_start_stop <- all_scripts_long %>%
   filter(dstart_class==1 | dstop_class==1) %>%
   group_by(patid, drug_class) %>%
-  dbplyr::window_order(date) %>%
+  dbplyr::window_order(date, desc(dstart_class)) %>%
   mutate(dstartdate_class=if_else(dstart_class==1, date, as.Date(NA)),
          dstopdate_class=if_else(dstart_class==1 & dstop_class==1, date, 
                                  if_else(dstart_class==1 & dstop_class==0, lead(date), as.Date(NA)))) %>%

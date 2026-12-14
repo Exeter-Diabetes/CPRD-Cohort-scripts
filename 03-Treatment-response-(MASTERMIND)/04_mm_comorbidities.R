@@ -144,8 +144,8 @@ period_dates <- index_dates %>%
 hosp_admi_prev_year <- period_dates %>%
   inner_join(cprd$tables$hesPrimaryDiagHosp, by="patid") %>%
   filter(!is.na(admidate) & datediff(dstartdate, admidate)<!!prev_year_admission & datediff(dstartdate, admidate)>0) %>%
-  distinct(patid, dstartdate) %>%
-  mutate(hosp_admission_prev_year=1L)
+  group_by(patid, dstartdate) %>%
+  summarise(hosp_admission_prev_year=1L, .groups = "drop")
 
 hosp_admi_prev_year_count <- period_dates %>%
   inner_join(cprd$tables$hesPrimaryDiagHosp, by="patid") %>%

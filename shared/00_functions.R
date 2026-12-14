@@ -42,7 +42,7 @@ closest_biomarkers <- function(cohort) {
 # One progress line per item
 run_items <- function(items, fun, ctx = NULL, n_workers = 1, label = "item", ctx_fun = connect) {
   if (!length(items)) return(invisible(list()))
-  nm <- function(it) if (is.list(it)) it$name else as.character(it)
+  nm <- function(it) if (is.list(it)) c(it$name, it$stub, "")[1] else as.character(it)
   progressr::with_progress({
     p <- progressr::progressor(along = items)
     if (n_workers <= 1) {
@@ -52,10 +52,15 @@ run_items <- function(items, fun, ctx = NULL, n_workers = 1, label = "item", ctx
       on.exit(future::plan(future::sequential), add = TRUE)
       res <- future.apply::future_lapply(items, function(it) {
         p(message = paste0(label, " ", nm(it)))
+        # connection kept per worker in an attached environment (future clears the global environment after each item)
+        if (!"cprd_ctx" %in% search()) attach(new.env(), name = "cprd_ctx")
+        e <- as.environment("cprd_ctx")
         key <- paste0(".cprd_ctx_", label)
-        if (is.null(get0(key, envir = globalenv()))) assign(key, ctx_fun(), envir = globalenv())
-        fun(it, get(key, envir = globalenv()))
-      }, future.seed = NULL)
+        if (is.null(get0(key, envir = e, inherits = FALSE))) assign(key, ctx_fun(), envir = e)
+        r <- fun(it, get(key, envir = e))
+        message(format(Sys.time(), "%H:%M:%S"), " ", label, " done: ", nm(it))
+        r
+      }, future.seed = NULL, future.chunk.size = 1)   # one item at a time: a free worker takes the next item
     }
   })
   invisible(setNames(res, vapply(items, nm, "")))
@@ -307,7 +312,7 @@ closest_value <- function(clean, idx, entry, b = NULL, extra = NULL) {
 }
 
 # BMI fallback (ad_bmi_fill, 3y_bmi_fill; at_diag_baseline_biomarkers.R:456-478): 1 year after index first, else up to 5 years before
-# Same-date ties are not ordered (slice_min with_ties = FALSE), as archived
+# Same priority and distance means the same date, and clean_biomarker() averages same-day readings, so there are no ties
 bmi_fill_pick <- function(clean, idx) {
   clean %>%
     inner_join(idx, by = "patid") %>%
@@ -429,10 +434,11 @@ smoking_status <- function(clean, idx, base, keys = "patid", out_keys = keys, in
   pre <- pre_index(clean, idx, keys, upper = leeway, index_col = index_col) %>% ca("merge")
 
   # Find if ever previously an active smoker
+  # summarise, not distinct + mutate: MySQL 8 folds a constant column from a merged subquery and loses the NULLs of the outer join
   smoker_ever <- pre %>%
     filter(smoking_cat == "Active smoker") %>%
-    distinct(!!!syms(keys)) %>%
-    mutate(smoked_ever_flag = 1L)
+    group_by(!!!syms(keys)) %>%
+    summarise(smoked_ever_flag = 1L, .groups = "drop")
 
   # Find most recent code (ignore testvalue)
   # If both non- and ex-smoker, use ex-smoker
@@ -509,8 +515,8 @@ alcohol_status <- function(clean, idx, base, keys = "patid", out_keys = keys, in
   # Find if ever previously a 'harmful' drinker (category 3)
   harmful_drinker_ever <- pre %>%
     filter(alcohol_cat == "AlcoholConsumptionLevel3") %>%
-    distinct(!!!syms(keys)) %>%
-    mutate(harmful_drinker_ever = 1L)
+    group_by(!!!syms(keys)) %>%
+    summarise(harmful_drinker_ever = 1L, .groups = "drop")
 
   # Find most recent code
   # If different categories on same day, use highest
